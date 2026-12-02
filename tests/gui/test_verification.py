@@ -1,0 +1,60 @@
+"""Verification outcome and stale-result tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from modules.metadata_verifier import VerificationOutcome
+from metaclean_gui.labels import outcome_is_verified_clean
+
+from .helpers import process_events, wait_until_idle
+
+
+def _verify(window, qapp, image: Path, *, profile: str | None = "maximum"):
+    window.navigate("verification")
+    page = window.pages["verification"]
+    if profile:
+        page.profile_combo.setCurrentIndex(page.profile_combo.findData(profile))
+    page.load_file(str(image))
+    page.start_verify()
+    wait_until_idle(window.controller)
+    process_events(qapp)
+    return page
+
+
+def test_verified_clean_is_shown_only_for_exact_backend_outcome(
+    window, qapp, clean_jpeg: Path
+) -> None:
+    page = _verify(window, qapp, clean_jpeg, profile="maximum")
+    assert page.banner.title_label.text() == "VERIFIED CLEAN"
+    assert page._has_result is True
+
+
+def test_unclean_image_never_shows_verified_clean(
+    window, qapp, jpeg_with_gps_and_date: Path
+) -> None:
+    page = _verify(window, qapp, jpeg_with_gps_and_date, profile="maximum")
+    assert page.banner.title_label.text() != "VERIFIED CLEAN"
+    assert page.banner.title_label.text().startswith("NOT VERIFIED CLEAN")
+    assert page._has_result is True
+
+
+def test_outcome_helper_rejects_every_non_clean_outcome() -> None:
+    assert outcome_is_verified_clean(VerificationOutcome.VERIFIED_CLEAN) is True
+    assert outcome_is_verified_clean(VerificationOutcome.PARTIALLY_CLEANED) is False
+    assert outcome_is_verified_clean(VerificationOutcome.SENSITIVE_DATA_REMAINS) is False
+    assert outcome_is_verified_clean(VerificationOutcome.VERIFICATION_FAILED) is False
+
+
+def test_verification_results_are_invalidated_when_options_change(
+    window, qapp, clean_jpeg: Path
+) -> None:
+    page = _verify(window, qapp, clean_jpeg, profile="maximum")
+    assert page._has_result is True
+
+    page.mode_combo.setCurrentIndex(1)
+    process_events(qapp)
+
+    assert page._has_result is False
+    assert page.stack.currentIndex() == 0
+    assert page.banner.title_label.text() == "Previous verification cleared"

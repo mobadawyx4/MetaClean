@@ -331,3 +331,17 @@ def test_write_refuses_symlink_inserted_before_replace(tmp_path: Path) -> None:
 
     assert victim.read_text(encoding="utf-8") == "ORIGINAL"
     assert link.is_symlink()
+
+
+def test_sensitive_data_analysis_lists_only_sensitive_findings(tmp_path: Path) -> None:
+    path = _pii_image(tmp_path / "alice_sensitive_photo.jpg")
+    scan = MetadataScanner().scan(path)
+    out = tmp_path / "report.json"
+    export_json_report(out, scan, redact=False)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    section = data["sensitive_data_analysis"]
+    findings = section["findings"]
+    assert findings
+    assert len(findings) == scan.privacy_report.sensitive_count
+    assert all(item["severity"] in ("CRITICAL", "HIGH", "MEDIUM") for item in findings)
+    assert all("cleaner_targets_category" in item for item in findings)

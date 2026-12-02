@@ -314,6 +314,14 @@ def build_file_report_dict(
             "formatted": _REDACTED if redact else gps.formatted,
             "google_maps_url": None if redact else gps.google_maps_url,
             "openstreetmap_url": None if redact else gps.openstreetmap_url,
+            "latitude_raw": _REDACTED if redact else getattr(gps, "latitude_raw", ""),
+            "longitude_raw": _REDACTED if redact else getattr(gps, "longitude_raw", ""),
+            "timestamp": _REDACTED if redact else getattr(gps, "timestamp", ""),
+            "datestamp": _REDACTED if redact else getattr(gps, "datestamp", ""),
+            "direction": _REDACTED if redact else getattr(gps, "direction", ""),
+            "speed": _REDACTED if redact else getattr(gps, "speed", ""),
+            "processing_method": _REDACTED if redact else getattr(gps, "processing_method", ""),
+            "area_information": _REDACTED if redact else getattr(gps, "area_information", ""),
         }
 
     generated = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -368,6 +376,27 @@ def build_file_report_dict(
         "file_analysis": analysis_dict,
         "gps": gps_info,
         "privacy_risk_assessment": privacy_info,
+        "sensitive_data_analysis": {
+            "total_fields": scan.total_embedded_tags,
+            "sensitive_fields_detected": scan.privacy_report.sensitive_count if scan.privacy_report else 0,
+            "critical_count": scan.privacy_report.critical_count if scan.privacy_report else 0,
+            "high_count": scan.privacy_report.high_risk_count if scan.privacy_report else 0,
+            "medium_count": scan.privacy_report.medium_risk_count if scan.privacy_report else 0,
+            "low_count": scan.privacy_report.low_risk_count if scan.privacy_report else 0,
+            "findings": [
+                {
+                    "field": item.tag_name,
+                    "category": item.category,
+                    "severity": item.risk_level.value,
+                    "value": _REDACTED if redact else item.value_preview,
+                    "why_it_matters": item.explanation,
+                    "recommended_action": item.recommendation,
+                    "cleaner_targets_category": item.category in config.METADATA_CATEGORIES,
+                }
+                for item in (scan.privacy_report.items if scan.privacy_report else [])
+                if item.is_sensitive
+            ],
+        },
         "removal_summary": {
             "executed": removal is not None,
             "method": removal.method_used if removal else None,

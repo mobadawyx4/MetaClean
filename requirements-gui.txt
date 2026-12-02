@@ -1,0 +1,10 @@
+# MetaClean Desktop GUI — optional dependency.
+#
+# The command-line application only needs requirements.txt.
+# Install this file to use the PySide6 desktop interface:
+#
+#   ./venv/bin/python -m pip install -r requirements-gui.txt
+#
+# PySide6-Essentials contains the Qt Widgets, Svg and Test modules used by
+# the MetaClean desktop UI without pulling in the large Addons package.
+PySide6-Essentials>=6.8,<7

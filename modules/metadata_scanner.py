@@ -156,6 +156,20 @@ class GPSCoordinates:
     formatted: str = ""
     google_maps_url: str = ""
     openstreetmap_url: str = ""
+    # Additional GPS fields (present only when the source image contains them).
+    latitude_raw: str = ""
+    longitude_raw: str = ""
+    latitude_ref: str = ""
+    longitude_ref: str = ""
+    altitude_raw: str = ""
+    position_raw: str = ""
+    timestamp: str = ""
+    datestamp: str = ""
+    datetime_original: str = ""
+    direction: str = ""
+    speed: str = ""
+    processing_method: str = ""
+    area_information: str = ""
 
 
 @dataclass
@@ -630,25 +644,50 @@ class MetadataScanner:
         lat_ref = "N"
         lon_ref = "E"
         alt_str: Optional[str] = None
+        lat_raw = ""
+        lon_raw = ""
+        position_raw = ""
+        extras: Dict[str, str] = {}
 
         for key, tag in tags.items():
             if tag.derived:
                 continue
             name_lower = tag.name.lower()
+            display = tag.display_value or _stringify(tag.value)
             if name_lower == "gpslatituderef":
                 lat_ref = str(tag.value).strip()
             elif name_lower == "gpslongituderef":
                 lon_ref = str(tag.value).strip()
             elif name_lower == "gpsaltitude" and alt_str is None:
-                alt_str = _stringify(tag.value)
+                alt_str = display
+                extras["altitude_raw"] = display
             elif name_lower == "gpslatitude" and lat_val is None:
                 lat_val = tag.value
+                lat_raw = display
             elif name_lower == "gpslongitude" and lon_val is None:
                 lon_val = tag.value
+                lon_raw = display
+            elif name_lower == "gpsposition":
+                position_raw = display
+            elif name_lower in ("gpstimestamp", "gpstime"):
+                extras.setdefault("timestamp", display)
+            elif name_lower in ("gpsdatestamp", "gpsdate"):
+                extras.setdefault("datestamp", display)
+            elif name_lower in ("gpsdatetime", "gpsdatetimeoriginal"):
+                extras.setdefault("datetime_original", display)
+            elif name_lower in ("gpsimgdirection", "gpsdestbearing", "gpstrack"):
+                extras.setdefault("direction", display)
+            elif name_lower in ("gpsspeed",):
+                extras.setdefault("speed", display)
+            elif name_lower in ("gpsprocessingmethod",):
+                extras.setdefault("processing_method", display)
+            elif name_lower in ("gpsareainformation",):
+                extras.setdefault("area_information", display)
 
         # Fallback: Composite:GPSPosition ("lat lon" or "lat, lon").
         if (lat_val is None or lon_val is None) and "Composite:GPSPosition" in tags:
             position = _stringify(tags["Composite:GPSPosition"].value)
+            position_raw = position_raw or position
             parts = re.split(r"\s*,\s*|\s+", position)
             if len(parts) >= 2:
                 lat_val = lat_val if lat_val is not None else parts[0]
@@ -677,6 +716,19 @@ class MetadataScanner:
             formatted=formatted,
             google_maps_url=gmaps,
             openstreetmap_url=osm,
+            latitude_raw=lat_raw or _stringify(lat_val),
+            longitude_raw=lon_raw or _stringify(lon_val),
+            latitude_ref=lat_ref,
+            longitude_ref=lon_ref,
+            altitude_raw=extras.get("altitude_raw", alt_str or ""),
+            position_raw=position_raw,
+            timestamp=extras.get("timestamp", ""),
+            datestamp=extras.get("datestamp", ""),
+            datetime_original=extras.get("datetime_original", ""),
+            direction=extras.get("direction", ""),
+            speed=extras.get("speed", ""),
+            processing_method=extras.get("processing_method", ""),
+            area_information=extras.get("area_information", ""),
         )
 
     # ------------------------------------------------------------------

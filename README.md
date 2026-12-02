@@ -1,112 +1,197 @@
 # MetaClean
 
-### Image Metadata Intelligence, Privacy Analysis & Sanitization Platform
+### Image Metadata Intelligence, Privacy Analysis, and Sanitization Platform
 
-MetaClean is a command-line platform for exhaustively inspecting image metadata, explaining its privacy impact, removing it safely, and independently verifying that the removal worked.
+MetaClean is an **Image Metadata Intelligence, Privacy Analysis, and Sanitization Platform** with both a **desktop graphical interface (GUI)** and a **command-line interface (CLI)**. It inspects image metadata, explains the privacy exposure, removes selected metadata into a new copy, independently verifies the result, and produces privacy-conscious reports.
 
-- **Project type:** Cybersecurity graduation project
-- **Target environment:** Linux Mint / Ubuntu (also runs on POSIX and Windows)
-- **Language:** Python 3.10+
-- **Metadata engine:** ExifTool (recommended) with a Pillow fallback
-- **License:** MIT
+**Python 3.10+** · **PySide6 desktop GUI** · **ExifTool backend with Pillow fallback** · **Version 2.0.0** · **MIT License**
 
-## Screenshots
+## 1. Introduction
 
-### 1. Metadata Scan
-![MetaClean metadata scan](docs/images/scan-result.png)
+Images carry more than pixels. Embedded metadata can contain GPS coordinates, capture times, camera and lens identities, serial numbers, author names, contact details, editing history, embedded thumbnails, and vendor-specific MakerNotes. Publishing an image without examining those fields can expose a home address, a workplace, a daily routine, or the device that produced it.
 
-### 2. Cleaning and Verification
-![MetaClean cleaning and verification](docs/images/clean-verification.png)
+MetaClean supports a complete privacy workflow:
 
----
+1. **Scan** image metadata across EXIF, GPS, IPTC, XMP, MakerNotes, ICC profiles, thumbnails, and container structure.
+2. **Analyze** findings with human-readable explanations and a documented privacy taxonomy.
+3. **Clean** metadata using selectable profiles or explicit categories, always writing a new copy.
+4. **Verify** the output independently instead of trusting a success exit code.
+5. **Report** the result as redacted JSON, CSV, or HTML.
+
+The GUI and CLI share the same backend modules. The CLI remains the authoritative, scriptable interface; the desktop application is an optional front end for interactive work.
+
+> **Important:** Metadata availability depends on the image, its source, and the software that created or edited it. A scan cannot prove that every possible form of hidden information has been detected. Privacy scores are explanatory heuristics, not scientifically validated risk measurements.
+
+## 2. Dashboard
+
+The latest desktop redesign uses graphite surfaces, a warm amber accent, grouped sidebar navigation, a stepped workflow strip, and rounded cards in both themes.
+
+![MetaClean desktop dashboard in dark theme](docs/images/gui-dark-dashboard.png)
+
+*MetaClean Desktop — dark theme dashboard populated with real session data.*
 
 ## Table of Contents
 
-1. [Overview](#1-overview)
-2. [What is new in 2.0](#2-what-is-new-in-20)
-3. [Features](#3-features)
-4. [Requirements](#4-requirements)
-5. [Installation](#5-installation)
-6. [Quick Start](#6-quick-start)
-7. [Commands](#7-commands)
-8. [Scan modes](#8-scan-modes)
-9. [Sanitization profiles](#9-sanitization-profiles)
-10. [Verification outcomes](#10-verification-outcomes)
-11. [Batch processing](#11-batch-processing)
-12. [Reports and redaction](#12-reports-and-redaction)
-13. [Privacy taxonomy and scoring](#13-privacy-taxonomy-and-scoring)
-14. [Metadata categories](#14-metadata-categories)
-15. [Exit codes](#15-exit-codes)
-16. [Security and safety design](#16-security-and-safety-design)
-17. [Supported formats](#17-supported-formats)
-18. [Running tests](#18-running-tests)
-19. [Limitations](#19-limitations)
-20. [Project structure](#20-project-structure)
-21. [Documentation](#21-documentation)
-22. [License](#22-license)
+1. [Introduction](#1-introduction)
+2. [Dashboard](#2-dashboard)
+3. [Project Overview](#3-project-overview)
+4. [Key Features](#4-key-features)
+5. [Screenshots](#5-screenshots)
+6. [GUI and CLI Installation](#6-gui-and-cli-installation)
+7. [Quick Start](#7-quick-start)
+8. [Desktop GUI Usage](#8-desktop-gui-usage)
+9. [CLI Commands](#9-cli-commands)
+10. [Scan Modes](#10-scan-modes)
+11. [Cleaning Profiles](#11-cleaning-profiles)
+12. [Verification](#12-verification)
+13. [Batch Processing](#13-batch-processing)
+14. [Reports and Privacy](#14-reports-and-privacy)
+15. [Security and Safety](#15-security-and-safety)
+16. [Supported Formats](#16-supported-formats)
+17. [Testing](#17-testing)
+18. [Limitations](#18-limitations)
+19. [Project Structure](#19-project-structure)
+20. [Documentation](#20-documentation)
+21. [License](#21-license)
 
----
+## 3. Project Overview
 
-## 1. Overview
+MetaClean is a cybersecurity graduation project focused on the metadata that cameras, phones, editors, and publishing tools leave inside image files. It combines exhaustive extraction with a transparent privacy analysis and a non-destructive sanitization engine.
 
-Images carry more than pixels. Embedded metadata can include GPS coordinates, exact capture times, camera and lens identities, serial numbers, author names, contact details, editing history, embedded thumbnails, and vendor-specific MakerNotes. Publishing such a file can expose a home address, a workplace, a daily routine, or the device that produced the image.
+### Two interfaces, one engine
 
-MetaClean helps users:
+| Interface | Purpose |
+| --- | --- |
+| Desktop GUI | Guided scanning, privacy review, cleaning, verification, batch processing, and report export with dark/light themes. |
+| CLI | Scriptable scanning, cleaning, verification, batch runs, reports, JSON output, and stable exit codes for automation. |
 
-1. **Scan** an image and enumerate metadata exhaustively across EXIF, GPS, IPTC, XMP, MakerNotes, ICC profiles, thumbnails, and the container itself.
-2. **Analyze** each finding against a five-level privacy taxonomy with a transparent, explainable score.
-3. **Sanitize** the file using a semantic profile (location, personal, basic, maximum, or custom) while always preserving the original.
-4. **Verify** the output independently and report an explicit outcome.
-5. **Export** JSON, CSV, or HTML reports, redacted by default.
-
-> **Important:** Metadata availability depends on the image, its source, and the software used to create or edit it. A scan cannot prove that every possible form of hidden information has been detected.
-
-## 2. What is new in 2.0
+### What is new in 2.0
 
 - **Exhaustive extraction:** structured XMP/IPTC parsing, raw numeric values, MakerNotes families, embedded thumbnails, and container structure.
 - **Provenance for every tag:** group, family, category, raw value, human-readable value, inferred type, extraction status, and derived flag.
-- **Deep file analysis:** container vs. extension mismatch, MIME type, bit depth, colour model, frames, ICC profiles, trailing data after the end marker, and timestamp inconsistencies. Findings are classified as `CONFIRMED`, `SUSPICIOUS`, or `INFORMATIONAL`.
-- **Five-level privacy taxonomy:** `INFORMATIONAL`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, with documented weights and caps.
+- **Deep file analysis:** container/extension mismatch, MIME type, bit depth, colour model, frames, ICC profiles, trailing data after the end marker, and timestamp inconsistencies. Findings are classified as `CONFIRMED`, `SUSPICIOUS`, or `INFORMATIONAL`.
+- **Five-level privacy taxonomy:** `INFORMATIONAL`, `LOW`, `MEDIUM`, `HIGH`, and `CRITICAL`, with documented weights and caps.
 - **Sanitization profiles:** `basic`, `location`, `personal`, `maximum`, and `custom`.
-- **Explicit verification outcomes:** `VERIFIED CLEAN`, `PARTIALLY CLEANED`, `SENSITIVE DATA REMAINS`, `VERIFICATION FAILED`.
+- **Explicit verification outcomes:** `VERIFIED CLEAN`, `PARTIALLY CLEANED`, `SENSITIVE DATA REMAINS`, and `VERIFICATION FAILED`.
 - **Before/after comparison:** removed, remaining, changed, and newly introduced tags, plus risk-score delta.
 - **Professional CLI:** deep/privacy/full modes, `info`, `--verbose`, `--quiet`, `--no-color`, `--format`, redaction controls, and stable exit codes.
 - **Batch safety:** scan-only mode, SHA-256 duplicate skipping, symlink refusal by default, output-directory exclusion, and per-file isolation.
+- **Redesigned desktop GUI:** grouped navigation, dark/light themes, aligned metadata rows, collapsible sections, copy actions, search and filters, GPS consent flow, and report previews.
 
-## 3. Features
+## 4. Key Features
 
-- **Read-only scanning** that never modifies the input file.
-- **Independent privacy analysis** with human-readable explanations and recommendations.
-- **Non-destructive cleaning** onto a temporary copy that is atomically moved into place.
-- **Output validation** before success is reported: the cleaned file must remain a readable image with matching dimensions.
-- **Independent verification** that re-opens the output instead of trusting ExifTool's exit code.
-- **Batch processing** with error isolation and collision-free destinations.
-- **Reports:** JSON audit reports, per-tag CSV exports, and self-contained HTML reports.
-- **Redaction by default** in CLI reports; unredacted export is explicit and warns before writing sensitive values.
-- **No network access** and no execution of metadata content.
+### Desktop GUI
 
-## 4. Requirements
+- Modern redesigned interface with dark and light themes.
+- Image loading through **Open**, **Paste**, **Ctrl+V**, **manual path input**, and **drag-and-drop**.
+- Image preview and file facts before and after scanning.
+- Organized, collapsible metadata sections: File Information, Camera Information, Date & Time, Author & Personal Information, and Other Metadata.
+- Search by metadata name or value, category filtering, severity filtering, and sensitive-only filtering.
+- GPS information with decimal coordinates, raw values, copy coordinates, map opening, and optional reverse geocoding.
+- **Sensitive Data Analysis** with severity, explanation, recommended action, and cleaning-category targeting.
+- Copy an individual value, a whole section, or all visible metadata.
+- Full-value viewing for long fields and **Mask values** for screen sharing.
+- Privacy Cleaner with every backend cleaning profile and custom category selection.
+- Independent verification with exact outcome reporting.
+- Batch processing with progress, per-file results, and summary counts.
+- JSON, CSV, and HTML report previews and secure export.
+- Keyboard shortcuts for page navigation and common workflows.
 
-- Python 3.10 or newer
-- `pip` and `venv`
-- ExifTool (strongly recommended; the Pillow fallback cannot inspect IPTC, XMP, or MakerNotes fully)
-- Git, if cloning the repository
+### Core engine and CLI
 
-## 5. Installation
+- Read-only scanning that never modifies the input file.
+- Independent privacy analysis with human-readable explanations and recommendations.
+- Non-destructive cleaning onto a temporary copy that is atomically moved into place.
+- Output validation before success is reported: the cleaned file must remain a readable image with matching dimensions.
+- Independent verification that re-opens the output instead of trusting ExifTool's exit code.
+- Batch processing with error isolation and collision-free destinations.
+- JSON audit reports, per-tag CSV exports, and self-contained HTML reports.
+- Redaction by default; unredacted export is explicit and warns before writing sensitive values.
+- No automatic network access and no execution of metadata content. The optional desktop reverse-geocoding lookup is disabled by default and requires explicit confirmation before coordinates are sent.
 
-### Option A: Installer (recommended)
+## 5. Screenshots
+
+All screenshots below are from the running desktop application, not mockups or generated illustrations.
+
+### Organized metadata sections
+
+The Scanner groups real metadata into aligned, collapsible sections with per-row copy actions, search, filtering, and a category rail.
+
+![MetaClean Scanner with organized metadata sections](docs/images/gui-scanner-metadata-sections.png)
+
+### Dark and light themes
+
+| Dark theme — Scanner | Light theme — Dashboard |
+| --- | --- |
+| ![MetaClean Scanner in dark theme](docs/images/gui-dark-scanner.png) | ![MetaClean dashboard in light theme](docs/images/gui-light-dashboard.png) |
+| **Light theme — Privacy Cleaner** | **Light theme — metadata sections** |
+| ![MetaClean Privacy Cleaner in light theme](docs/images/gui-light-cleaner.png) | ![MetaClean metadata sections in light theme](docs/images/gui-light-scanner-sections.png) |
+
+## 6. GUI and CLI Installation
+
+### Requirements
+
+| Requirement | Notes |
+| --- | --- |
+| Python 3.10+ | Used by both the CLI and the desktop GUI. |
+| `pip` and `venv` | Standard Python packaging tools. |
+| ExifTool | Strongly recommended. The Pillow fallback cannot fully inspect IPTC, XMP, or MakerNotes. |
+| `PySide6-Essentials` | Optional GUI dependency from `requirements-gui.txt`. |
+| `libxcb-cursor0` | Linux Mint / Ubuntu Qt `xcb` runtime; required for the GUI window. |
+| Git | Required only when cloning the repository. |
+
+### Desktop GUI — Linux Mint / Ubuntu
+
+The GUI dependency is separate from the CLI dependency, so a CLI-only installation does not need Qt.
+
+```bash
+sudo apt update
+sudo apt install -y git python3 python3-pip python3-venv \
+    libimage-exiftool-perl libxcb-cursor0
+
+git clone https://github.com/mobadawyx4/MetaClean.git
+cd MetaClean
+
+python3 -m venv venv
+./venv/bin/python -m pip install --upgrade pip
+./venv/bin/python -m pip install -r requirements.txt
+./venv/bin/python -m pip install -r requirements-gui.txt
+
+./run-gui.sh
+```
+
+Alternatively, install the backend/CLI with the provided installer and add the GUI dependency afterward:
+
+```bash
+./install.sh
+./venv/bin/python -m pip install -r requirements-gui.txt
+sudo apt install libxcb-cursor0
+./run-gui.sh
+```
+
+You can also launch the GUI directly:
+
+```bash
+./venv/bin/python gui_main.py
+```
+
+`libxcb-cursor0` is a system package. MetaClean documents the command but never installs system packages on its own. Without it, Qt cannot load the `xcb` platform plugin and no window appears.
+
+### CLI — Linux / POSIX
+
+Option A — installer:
 
 ```bash
 sudo apt update
 sudo apt install -y git python3 python3-pip python3-venv libimage-exiftool-perl
-
 git clone https://github.com/mobadawyx4/MetaClean.git
 cd MetaClean
 chmod +x install.sh
 ./install.sh
+./run.sh info
 ```
 
-### Option B: Manual installation
+Option B — manual installation:
 
 ```bash
 sudo apt install -y python3 python3-pip python3-venv libimage-exiftool-perl
@@ -114,6 +199,7 @@ cd ~/MetaClean
 python3 -m venv venv
 ./venv/bin/python -m pip install --upgrade pip
 ./venv/bin/python -m pip install -r requirements.txt
+./venv/bin/python main.py info
 ```
 
 Verify the backend:
@@ -123,7 +209,9 @@ exiftool -ver
 ./venv/bin/python main.py info
 ```
 
-### Windows (PowerShell)
+### Windows — CLI
+
+The repository includes Windows CLI installer and launcher scripts:
 
 ```powershell
 git clone https://github.com/mobadawyx4/MetaClean.git
@@ -133,10 +221,16 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\run.ps1 info
 ```
 
-## 6. Quick Start
+`install.ps1` creates `.venv` and installs `requirements.txt`. `run.ps1` launches the CLI.
+
+The desktop GUI has been verified on Linux in this project environment. The repository includes `run-gui.ps1`, but **Windows GUI compatibility has not been tested here**; validate the local Qt runtime before relying on it.
+
+## 7. Quick Start
+
+### CLI
 
 ```bash
-# 1. Inspect the image
+# 1. Inspect metadata and privacy risk
 ./venv/bin/python main.py scan photo.jpg
 
 # 2. Remove all supported metadata into a new file
@@ -148,7 +242,62 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 Running `main.py` with no arguments opens the interactive menu; `main.py photo.jpg` is a shortcut for `scan`.
 
-## 7. Commands
+### Desktop GUI
+
+```bash
+./run-gui.sh
+```
+
+Then open, paste, or drop an image into the Scanner. Scan results show the privacy score, sensitive findings, GPS details, and grouped metadata sections. Use **Open in Cleaner** or navigate to **Privacy Cleaner** to sanitize the image and verify the output.
+
+## 8. Desktop GUI Usage
+
+### Pages and shortcuts
+
+| Page | Shortcut | Purpose |
+| --- | --- | --- |
+| Dashboard | `Ctrl+1` | Session counters, recent operations, quick scan/clean. |
+| Metadata Scanner | `Ctrl+2` | Read-only scan with preview, sensitive findings, GPS and grouped metadata sections. |
+| Privacy Cleaner | `Ctrl+3` | Write a sanitized copy, then verify it independently. |
+| Verification | `Ctrl+4` | Re-open and re-scan any image, with optional comparison. |
+| Batch Processing | `Ctrl+5` | Scan or clean a directory with per-file isolation. |
+| Reports | `Ctrl+6` | Preview and export JSON, CSV or HTML reports. |
+| Settings | `Ctrl+7` | Theme, default scan mode and default output directory. |
+| About MetaClean | `Ctrl+8` | Version, scope, security model and limitations. |
+
+### Workflow shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+O` | Open an image in the current workflow, or in the Scanner. |
+| `Ctrl+V` | Paste actual image data from the clipboard. |
+| `Ctrl+R` | Scan or verify, depending on the active page. |
+| `Ctrl+Shift+S` | Export/save a report from Reports. |
+
+### Importing images
+
+- **Open image:** native file dialog with supported-image filtering.
+- **Paste image / Ctrl+V:** accepts actual image pixel data only; clipboard text, HTML, and URLs are ignored.
+- **Manual path:** type or paste a path and press `Enter` or click **Load & scan**.
+- **Drag and drop:** drop image files or image data onto the Scanner or Cleaner page.
+
+All methods use the same validation, preview, and scan workflow. Clipboard images are stored as application-controlled temporary PNG files with restrictive permissions; clipboard-supplied filenames and paths are never trusted.
+
+### Result presentation
+
+The Scanner shows a privacy summary, Sensitive Data Analysis, a dedicated Location & GPS card, and grouped metadata cards. Metadata sections are collapsible, and each property has its own aligned label/value row with a copy action. Long values open in a read-only plain-text dialog; **Mask values** hides sensitive values from the display and section copies.
+
+### Privacy and network behaviour
+
+- No telemetry, analytics, update checks, or automatic network requests.
+- Session counters and recent operations exist in memory only; nothing is persisted.
+- Reverse geocoding is **disabled by default**. When enabled in Settings, every lookup still requires a separate confirmation, and only latitude/longitude are sent to OpenStreetMap Nominatim.
+- The image, filename, and metadata are never uploaded by the location lookup.
+- Unredacted report export requires an explicit confirmation.
+
+Full GUI documentation: [`docs/GUI.md`](docs/GUI.md).
+
+## 9. CLI Commands
 
 | Command | Purpose |
 | --- | --- |
@@ -157,7 +306,7 @@ Running `main.py` with no arguments opens the interactive menu; `main.py photo.j
 | `verify` | Independently verify an image or a cleaned output. |
 | `batch` | Scan or sanitize a directory of images. |
 | `report` | Produce a JSON, CSV, or HTML audit report. |
-| `info` | Show version, backend, modes, profiles, categories, and exit codes. |
+| `info` | Show version, backend, scan modes, profiles, categories, and exit codes. |
 
 Global options accepted before or after the subcommand:
 
@@ -218,7 +367,16 @@ The original file is never modified. Cleaning writes to a private temporary copy
 ./venv/bin/python main.py info --json
 ```
 
-## 8. Scan modes
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success / verified clean |
+| `1` | Warning / partially cleaned / risk threshold reached |
+| `2` | Failure / sensitive data remains / invalid input |
+| `3` | Usage error |
+
+## 10. Scan Modes
 
 | Mode | Extraction behaviour |
 | --- | --- |
@@ -227,7 +385,7 @@ The original file is never modified. Cleaning writes to a private temporary copy
 | `privacy` | Deep extraction organised around privacy reporting. |
 | `full` | Deep extraction plus embedded-file extraction (`-ee`); most exhaustive and slowest. |
 
-## 9. Sanitization profiles
+## 11. Cleaning Profiles
 
 | Profile | Removes | Typical use |
 | --- | --- | --- |
@@ -239,40 +397,41 @@ The original file is never modified. Cleaning writes to a private temporary copy
 
 Container, colour-space, and orientation structure required for correct rendering is preserved by `maximum`.
 
-Selective categories intentionally overlap in a few places so that one privacy
-theme cannot survive under another tag name:
+### Category overlap notes
 
-- `gps` removes native GPS fields and textual place names (IPTC City/State/
-  Country, XMP Location/LocationCreated/LocationShown, Keys/drone/Darwin Core
-  coordinates). It does **not** remove `SubjectLocation`/`SubjectArea`, which
-  are image-relative composition data.
-- `date` uses `-*Date*=` plus `-*Timestamp*=`/`-*Timecode*=` and therefore also
-  removes GPS and vendor date/timestamp fields. Time fields are enumerated
-  rather than using `-*Time*=`, so `ExposureTime` and shutter-release lag
-  settings are retained.
-- `device` uses `-*Software*=` and therefore also removes editing-software
-  identity. `Software`/`ProcessingSoftware` are detected as `software`.
-  `-*Model=` only matches names ending in `Model`, so GeoTIFF `ModelTiePoint`,
-  `ModelTransform`, and `ModelPixelScale` survive.
-- `author` and `copyright` use `-*Creator*=`, `-*Owner*=`, and `-*Rights*=`;
-  these intentionally overlap with software identity (`CreatorTool`,
-  `CreatorAppID`) and rights-owner fields so a privacy theme cannot survive
-  under a different namespace.
-- `comments` uses `-*Comment*=`, `-*Description=`, `-*Caption*=`, and
-  `-*Keyword*=`; this also removes description-like vendor fields (for example
-  `DeviceSettingDescription`, `SeriesDescription`, and hierarchical keywords),
-  which is broader than EXIF `ImageDescription` by design.
-- `gps` coordinate wildcards (`-*Latitude=`, `-*Longitude=`,
-  `-*Coordinates=`) also cover drone, Keys, and Darwin Core geography fields,
-  not just the EXIF GPS IFD.
-- `maximum` removes every writable metadata block, then restores colour-space
-  and orientation tags so rendering is unchanged.
-- `tests/test_category_coverage.py` audits every writable tag in ExifTool's
-  database against the classifier and the category arguments, not just the
-  documented examples.
+Selective categories intentionally overlap in a few places so that one privacy theme cannot survive under another tag name:
 
+- `gps` removes native GPS fields and textual place names (IPTC City/State/Country, XMP Location/LocationCreated/LocationShown, Keys/drone/Darwin Core coordinates). It does **not** remove `SubjectLocation`/`SubjectArea`, which are image-relative composition data.
+- `date` uses `-*Date*=` plus `-*Timestamp*=`/`-*Timecode*=` and therefore also removes GPS and vendor date/timestamp fields. Time fields are enumerated rather than using `-*Time*=`, so `ExposureTime` and shutter-release lag settings are retained.
+- `device` uses `-*Software*=` and therefore also removes editing-software identity. `Software`/`ProcessingSoftware` are detected as `software`. `-*Model=` only matches names ending in `Model`, so GeoTIFF `ModelTiePoint`, `ModelTransform`, and `ModelPixelScale` survive.
+- `author` and `copyright` use `-*Creator*=`, `-*Owner*=`, and `-*Rights*=`; these intentionally overlap with software identity (`CreatorTool`, `CreatorAppID`) and rights-owner fields so a privacy theme cannot survive under a different namespace.
+- `comments` uses `-*Comment*=`, `-*Description=`, `-*Caption*=`, and `-*Keyword*=`; this also removes description-like vendor fields (for example `DeviceSettingDescription`, `SeriesDescription`, and hierarchical keywords), which is broader than EXIF `ImageDescription` by design.
+- `gps` coordinate wildcards (`-*Latitude=`, `-*Longitude=`, `-*Coordinates=`) also cover drone, Keys, and Darwin Core geography fields, not just the EXIF GPS IFD.
+- `maximum` removes every writable metadata block, then restores colour-space and orientation tags so rendering is unchanged.
+- `tests/test_category_coverage.py` audits every writable tag in ExifTool's database against the classifier and the category arguments, not just the documented examples.
 
-## 10. Verification outcomes
+### Metadata categories
+
+| Category | Examples |
+| --- | --- |
+| `gps` | Coordinates, altitude, direction, GPS timestamps, and textual location (city/state/country/sublocation) |
+| `date` | Capture, creation, modification, digitization, release, and expiration timestamps |
+| `device` | Camera make/model, lens, firmware, serial numbers, host/device IDs |
+| `author` | Artist, creator, owner, contact information |
+| `copyright` | Copyright notices, rights, usage terms |
+| `comments` | Comments, descriptions, titles, headlines, captions, keywords |
+| `exif` | Exchangeable Image File Format block |
+| `iptc` | IPTC application record |
+| `xmp` | XMP packets and structured properties |
+| `software` | Software, creator tool, processing history |
+| `identifiers` | Document/instance/unique identifiers |
+| `thumbnail` | Embedded thumbnails and previews |
+| `makernotes` | Vendor-specific MakerNotes |
+| `informational` | Structural and colour-management fields |
+
+Detection and removal are kept aligned by `tests/test_category_coverage.py`, which verifies every documented tag against the classifier and every removal argument against ExifTool. Read-only preview representations (`PreviewTIFF`/`PreviewPDF`/`ThumbnailTIFF`) have no writable ExifTool key name; they are detected as `thumbnail` and removed only by a full clean (`maximum`).
+
+## 12. Verification
 
 | Outcome | Meaning | Exit code |
 | --- | --- | --- |
@@ -283,9 +442,9 @@ theme cannot survive under another tag name:
 
 Legacy statuses (`PASS`, `WARNING`, `INCOMPLETE`, `FAIL`) remain available in reports for compatibility.
 
-> `VERIFIED CLEAN` covers the inspected metadata structures for the selected profile. It does not attest to pixel content, steganography, or any data outside those structures.
+> `VERIFIED CLEAN` covers the inspected metadata structures for the selected profile. It does not attest to pixel content, steganography, or any data outside those structures. The desktop GUI displays `VERIFIED CLEAN` only when the backend returns exactly `VerificationOutcome.VERIFIED_CLEAN`.
 
-## 11. Batch processing
+## 13. Batch Processing
 
 ```bash
 # Scan only: no files are written
@@ -307,7 +466,9 @@ Safety behaviour:
 - The input directory may not equal the output directory.
 - Batch summaries are redacted by default: rows use positional labels (`image_001`, …) and omit output paths and notes. `--no-redact` is an explicit, confirmed opt-in.
 
-## 12. Reports and redaction
+The desktop Batch Processing page preserves per-file isolation and reports discovered, processed, failed, and skipped counts. Because the backend has no mid-file cancellation hook, the GUI does not claim that an active file can be cancelled safely.
+
+## 14. Reports and Privacy
 
 | Format | Contents |
 | --- | --- |
@@ -324,7 +485,7 @@ Safety behaviour:
 - JSON export uses an allowlisted encoder for bytes, dates/times, paths, UUIDs, decimals, sets, tuples and enums. Unsupported objects and `NaN`/`Infinity` fail with `JSONEncodingError` rather than being silently stringified.
 - Report writes are staged and atomic: a failed export cannot truncate or destroy an existing report.
 
-## 13. Privacy taxonomy and scoring
+### Privacy taxonomy and scoring
 
 Each tag is classified into one of five levels:
 
@@ -340,41 +501,7 @@ The overall score is `min(100, sum(capped per-level contributions))`. The report
 
 **This score is an explanatory heuristic, not a scientifically validated risk metric.** It exists to make the reasoning transparent and reproducible.
 
-## 14. Metadata categories
-
-| Category | Examples |
-| --- | --- |
-| `gps` | Coordinates, altitude, direction, GPS timestamps, and textual location (city/state/country/sublocation) |
-| `date` | Capture, creation, modification, digitization, release, and expiration timestamps |
-| `device` | Camera make/model, lens, firmware, serial numbers, host/device IDs |
-| `author` | Artist, creator, owner, contact information |
-| `copyright` | Copyright notices, rights, usage terms |
-| `comments` | Comments, descriptions, titles, headlines, captions, keywords |
-| `exif` | Exchangeable Image File Format block |
-| `iptc` | IPTC application record |
-| `xmp` | XMP packets and structured properties |
-| `software` | Software, creator tool, processing history |
-| `identifiers` | Document/instance/unique identifiers |
-| `thumbnail` | Embedded thumbnails and previews |
-| `makernotes` | Vendor-specific MakerNotes |
-| `informational` | Structural and colour-management fields |
-
-Detection and removal are kept aligned by `tests/test_category_coverage.py`,
-which verifies every documented tag against the classifier and every removal
-argument against ExifTool. Read-only preview representations
-(`PreviewTIFF`/`PreviewPDF`/`ThumbnailTIFF`) have no writable ExifTool key name;
-they are detected as `thumbnail` and removed only by a full clean (`maximum`).
-
-## 15. Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| `0` | Success / verified clean |
-| `1` | Warning / partially cleaned / risk threshold reached |
-| `2` | Failure / sensitive data remains / invalid input |
-| `3` | Usage error |
-
-## 16. Security and safety design
+## 15. Security and Safety
 
 - **Originals are never modified.** Cleaning operates on a private temporary copy and replaces only the destination.
 - **No shell interpolation.** All external commands use argument lists with `--` before paths.
@@ -388,10 +515,11 @@ they are detected as `thumbnail` and removed only by a full clean (`maximum`).
 - **Verification is independent.** Success is never inferred from a zero exit code.
 - **Batch isolation.** Symlinks are opt-in, outputs are excluded, duplicates are optional, and failures are per-file.
 - **Redaction-first reporting.** Every export is allowlist-redacted unless `redact=False`/`--no-redact` is supplied explicitly; unknown fields are withheld rather than printed.
+- **GUI network boundary.** No telemetry, analytics, or automatic network requests. Optional reverse geocoding is disabled by default and requires a separate confirmation for every lookup.
 
 See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) for the full threat model.
 
-## 17. Supported formats
+## 16. Supported Formats
 
 - JPEG (`.jpg`, `.jpeg`)
 - PNG (`.png`)
@@ -399,9 +527,9 @@ See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) for the full threat model.
 - TIFF (`.tif`, `.tiff`)
 - BMP (`.bmp`)
 
-Extraction, removal, and verification capabilities vary by format and by whether ExifTool is available.
+Extraction, removal, and verification capabilities vary by format and by whether ExifTool is available. Support for exotic vendor MakerNotes also varies by camera model.
 
-## 18. Running tests
+## 17. Testing
 
 ```bash
 ./venv/bin/python -m pytest tests -v
@@ -418,27 +546,49 @@ Run a single module:
 
 All tests use synthetic images generated during the test run; no sample photo or personal data is required.
 
-## 19. Limitations
+The optional desktop suite runs headless with Qt's offscreen platform:
+
+```bash
+QT_QPA_PLATFORM=offscreen ./venv/bin/python -m pytest tests/gui -q
+```
+
+Last verified in the development environment: **369 tests passing**, including **82 desktop GUI tests**. The GUI was also launched with the real Qt `xcb` platform and navigated through all pages in both themes.
+
+## 18. Limitations
 
 - MetaClean focuses on supported image metadata structures (EXIF, GPS, IPTC, XMP, MakerNotes, ICC, container data).
 - It does not detect steganography or arbitrary information encoded in pixel values.
 - The Pillow fallback cannot fully inspect IPTC, XMP, or MakerNotes; verification reports `VERIFICATION FAILED` rather than claiming a clean result.
 - Removing metadata does not remove sensitive content that is visibly present in the image.
-- Redaction withholds metadata values, paths and filenames, but it cannot remove personal information that is written into pixel content, and an unredacted report intentionally contains every original value.
+- Redaction withholds metadata values, paths and filenames, but it cannot remove personal information written into pixel content. An unredacted report intentionally contains every original value.
 - Privacy scores are heuristics, not validated risk measurements.
 - ExifTool support for exotic vendor MakerNotes varies by camera model.
 - Symlink protection is strongest on POSIX systems with `O_NOFOLLOW`. On platforms without it, the final-component check is lstat-based and a narrow time-of-check/time-of-use window remains; see [Methodology §5.4](docs/METHODOLOGY.md#54-path-and-symlink-policy-f-06).
 - Intermediate directory symlinks (for example a symlinked `/tmp` or home directory) are resolved once so the tool works on ordinary systems. Destructive replacement is still guarded by final-component and identity checks.
+- The desktop GUI has been verified on Linux with Qt `xcb`. The Windows GUI launcher is included but was not exercised in this project environment.
+- Live reverse-geocoding provider behaviour is not part of the automated test suite; the lookup requires user opt-in and per-request confirmation.
+- Batch cancellation in the GUI is not mid-file because the backend exposes no cancellation hook.
+- Color Mode is shown only when the scan backend actually reports it; it is not guessed from file extensions.
 
-## 20. Project structure
+## 19. Project Structure
 
 ```text
 MetaClean/
 ├── main.py                     CLI entry point and interactive menu
+├── gui_main.py                 Desktop GUI entry point
 ├── config.py                   Constants, categories, scan modes, structural allowlist
 ├── requirements.txt
+├── requirements-gui.txt        Optional PySide6 desktop dependency
 ├── install.sh / install.ps1
 ├── run.sh / run.ps1
+├── run-gui.sh / run-gui.ps1    Desktop launchers
+├── metaclean_gui/
+│   ├── main_window.py          Shell, sidebar, header actions, workflow strip
+│   ├── metadata_sections.py    GUI metadata section mapping
+│   ├── theme.py                Dark/light design tokens and QSS
+│   ├── pages/                  Dashboard, Scanner, Cleaner, Verification, Batch,
+│   │                           Reports, Settings, About
+│   └── widgets/                Cards, metadata view, flow strip, selectors, status
 ├── modules/
 │   ├── exiftool_backend.py     Safe ExifTool invocation and parsing
 │   ├── image_validator.py      Magic-byte and decode validation
@@ -452,20 +602,25 @@ MetaClean/
 │   ├── report_generator.py     JSON, CSV, HTML reports
 │   └── batch_processor.py      Batch orchestration and safety
 ├── tests/
+│   ├── gui/                    Headless PySide6 GUI tests
+│   └── ...                     Backend, security, profile and CLI tests
 └── docs/
     ├── ARCHITECTURE.md
     ├── THREAT_MODEL.md
     ├── METHODOLOGY.md
-    └── DEVELOPMENT_PLAN.md
+    ├── GUI.md
+    ├── DEVELOPMENT_PLAN.md
+    └── images/                 Application screenshots
 ```
 
-## 21. Documentation
+## 20. Documentation
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flow, and design decisions.
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — assets, adversaries, and mitigations.
 - [`docs/METHODOLOGY.md`](docs/METHODOLOGY.md) — extraction, taxonomy, scoring, and verification methodology.
+- [`docs/GUI.md`](docs/GUI.md) — desktop GUI installation, pages, architecture, security and troubleshooting.
 - [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md) — phased delivery record and future work.
 
-## 22. License
+## 21. License
 
 MetaClean is released under the MIT License. See the [`LICENSE`](LICENSE) file for the license text.

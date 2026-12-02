@@ -1,0 +1,888 @@
+"""Privacy Cleaner page."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
+
+import config
+from modules.metadata_verifier import VerificationOutcome
+from metaclean_gui import services, settings as settings_mod
+from metaclean_gui.labels import (
+    category_label,
+    human_bytes,
+    outcome_badge_level,
+    outcome_headline,
+    outcome_is_verified_clean,
+)
+from metaclean_gui.pages.base import BasePage
+from metaclean_gui.session import SessionStore
+from metaclean_gui.util import (
+    ask_confirm,
+    basename,
+    button,
+    clear_layout,
+    label,
+    open_in_file_manager,
+    safe_error_text,
+    save_clipboard_image,
+    scrub_paths,
+    themed_button,
+)
+from metaclean_gui.widgets.cards import (
+    Badge,
+    Banner,
+    Card,
+    EmptyState,
+    KeyValueGrid,
+    SectionHeader,
+)
+from metaclean_gui.widgets.file_selector import ImagePathEdit, PathSelector
+from metaclean_gui.workers import OperationController, TaskRunner
+
+
+class CleanerPage(BasePage):
+    title = "Privacy Cleaner"
+    subtitle = "Remove selected metadata into a new, independently verified copy"
+
+    def __init__(
+        self,
+        session: SessionStore,
+        controller: OperationController,
+        settings: settings_mod.Settings,
+        *,
+        confirmer=ask_confirm,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.session = session
+        self.controller = controller
+        self.settings = settings
+        self.confirmer = confirmer
+        self.runner: Optional[TaskRunner] = None
+        self._busy = False
+        self._output_manual = False
+        self._custom_boxes: Dict[str, QCheckBox] = {}
+        self._source_scan_runner: Optional[TaskRunner] = None
+        self._source_scan_token = 0
+        self.setAcceptDrops(True)
+
+        self.toolbar = self._build_toolbar()
+        self.add(self.toolbar)
+        self.banner = Banner()
+        self.add(self.banner)
+        self.empty_state = EmptyState(
+            "No image selected",
+            "Choose an image to sanitize. MetaClean writes a new copy, validates it, "
+            "and then independently verifies the result. The original is never modified.",
+            icon_name="clean",
+            action_text="Select image",
+            action=self.choose_file,
+            action_icon="image",
+        )
+        self.add(self.empty_state)
+        self.preview = Card(tone="alt")
+        self.preview.body.addWidget(label("CLEANING PREVIEW", "eyebrow"))
+        self.preview_body = QVBoxLayout()
+        self.preview_body.setContentsMargins(0, 0, 0, 0)
+        self.preview_body.setSpacing(7)
+        self.preview.add_layout(self.preview_body)
+        self.source_scan_label = label("", "faint", wrap=True)
+        self.source_scan_label.setVisible(False)
+        self.preview.add(self.source_scan_label)
+        self.source_scan_button = themed_button(
+            "Scan source for sensitive metadata",
+            "scan",
+            role="text",
+            size=14,
+            variant="ghost",
+        )
+        self.source_scan_button.clicked.connect(
+            lambda: self._start_source_scan(self.selector.path())
+        )
+        self.source_scan_button.setEnabled(False)
+        self.preview.add(self.source_scan_button)
+        self.add(self.preview)
+        self.result_card = Card()
+        self.result_card.setVisible(False)
+        self.result_body = QVBoxLayout()
+        self.result_body.setContentsMargins(0, 0, 0, 0)
+        self.result_body.setSpacing(10)
+        self.result_card.add_layout(self.result_body)
+        self.add(self.result_card)
+        self.add_stretch(1)
+
+        self._refresh_profile()
+        self._refresh_preview()
+        self._set_busy(False)
+
+    # ------------------------------------------------------------------
+    def _build_toolbar(self) -> Card:
+        card = Card()
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        top.addWidget(label("CLEANING PLAN", "eyebrow"))
+        top.addStretch(1)
+        self.exiftool_label = label("", "faint")
+        top.addWidget(self.exiftool_label)
+        card.add_layout(top)
+
+        self.selector = PathSelector(
+            "Source image",
+            mode="open_file",
+            placeholder="Select the image to sanitize",
+            hint="The original is never modified",
+        )
+        self.selector.paths_changed.connect(self._on_input_changed)
+        card.add(self.selector)
+
+        path_row = QHBoxLayout()
+        path_row.setSpacing(8)
+        path_row.addWidget(label("Image path", "muted"))
+        self.path_edit = ImagePathEdit()
+        self.path_edit.setPlaceholderText("Type or paste an image path, then press Enter")
+        self.path_edit.setClearButtonEnabled(True)
+        self.path_edit.returnPressed.connect(self.load_manual_path)
+        self.path_edit.image_pasted.connect(self.paste_image)
+        path_row.addWidget(self.path_edit, 1)
+        self.load_path_button = themed_button(
+            "Load image", "folder", role="onPrimary", size=15, variant="primary"
+        )
+        self.load_path_button.clicked.connect(self.load_manual_path)
+        path_row.addWidget(self.load_path_button)
+        card.add_layout(path_row)
+
+        import_row = QHBoxLayout()
+        import_row.setSpacing(8)
+        self.open_button = themed_button("Open image", "folder", role="text", size=15, variant="ghost", tooltip="Open image (Ctrl+O)")
+        self.open_button.clicked.connect(self.choose_file)
+        import_row.addWidget(self.open_button)
+        self.paste_button = themed_button("Paste image", "image", role="text", size=15, variant="ghost", tooltip="Paste image from clipboard (Ctrl+V)")
+        self.paste_button.clicked.connect(self.paste_image)
+        import_row.addWidget(self.paste_button)
+        import_row.addStretch(1)
+        card.add_layout(import_row)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(label("Cleaning profile", "muted"))
+        self.profile_combo = QComboBox()
+        for key, name in services.profile_choices():
+            self.profile_combo.addItem(name, key)
+        maximum_index = self.profile_combo.findData("maximum")
+        if maximum_index >= 0:
+            self.profile_combo.setCurrentIndex(maximum_index)
+        self.profile_combo.currentIndexChanged.connect(self._refresh_profile)
+        row.addWidget(self.profile_combo, 1)
+        card.add_layout(row)
+
+        self.profile_desc = label("", "muted", wrap=True)
+        card.add(self.profile_desc)
+        self.profile_note = label("", "faint", wrap=True)
+        card.add(self.profile_note)
+        self.profile_categories = label("", "mono", wrap=True)
+        card.add(self.profile_categories)
+
+        self.custom_card = QFrame()
+        self.custom_card.setProperty("card", True)
+        self.custom_card.setProperty("tone", "soft")
+        custom_layout = QVBoxLayout(self.custom_card)
+        custom_layout.setContentsMargins(12, 10, 12, 10)
+        custom_layout.setSpacing(7)
+        custom_layout.addWidget(label("Custom categories to remove", "statLabel"))
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(5)
+        for index, key in enumerate(services.categories_for_display()):
+            box = QCheckBox(category_label(key))
+            box.setToolTip(
+                str(config.METADATA_CATEGORIES.get(key, {}).get("description", ""))
+            )
+            box.toggled.connect(self._on_custom_changed)
+            self._custom_boxes[key] = box
+            grid.addWidget(box, index // 2, index % 2)
+        custom_layout.addLayout(grid)
+        self.custom_card.setVisible(False)
+        card.add(self.custom_card)
+
+        self.output_selector = PathSelector(
+            "Output file",
+            mode="save_file",
+            placeholder="Choose where to write the cleaned copy",
+            hint="Refuses symbolic links and the original path",
+        )
+        self.output_selector.paths_changed.connect(self._on_output_changed)
+        self.output_selector.user_selected.connect(self._mark_output_manual)
+        self.output_selector.line_edit.textEdited.connect(self._mark_output_manual)
+        card.add(self.output_selector)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.clean_button = themed_button(
+            "Clean image", "clean", role="onPrimary", size=17, variant="primary"
+        )
+        self.clean_button.clicked.connect(self.start_clean)
+        actions.addWidget(self.clean_button)
+        self.reset_button = button("Reset", variant="ghost")
+        self.reset_button.clicked.connect(self.reset)
+        actions.addWidget(self.reset_button)
+        actions.addStretch(1)
+        card.add_layout(actions)
+        return card
+
+    # ------------------------------------------------------------------
+    def _mark_output_manual(self, _value) -> None:
+        self._output_manual = True
+
+    def _on_input_changed(self, paths: List[str]) -> None:
+        if hasattr(self, "path_edit"):
+            value = paths[0] if paths else ""
+            if self.path_edit.text() != value:
+                self.path_edit.blockSignals(True)
+                self.path_edit.setText(value)
+                self.path_edit.blockSignals(False)
+        if paths and not self._output_manual:
+            self.output_selector.set_path(self.settings.suggested_output(paths[0]))
+        self._invalidate_result(
+            "The source image changed. Clean the new image to refresh the result."
+            if paths else ""
+        )
+        self._source_scan_token += 1
+        if paths:
+            self.source_scan_label.setText(
+                "Sensitive preview not requested. Click “Scan source for sensitive metadata” to scan this image."
+            )
+            self.source_scan_label.setVisible(True)
+            self.source_scan_button.setEnabled(not self._busy)
+        else:
+            self.source_scan_label.setText("")
+            self.source_scan_label.setVisible(False)
+            self.source_scan_button.setEnabled(False)
+        self._refresh_preview()
+        self._update_buttons()
+
+    def _start_source_scan(self, path: Optional[str]) -> None:
+        self._source_scan_token += 1
+        token = self._source_scan_token
+        if not path:
+            self.source_scan_label.setText("")
+            self.source_scan_label.setVisible(False)
+            self.source_scan_button.setEnabled(False)
+            return
+        self.source_scan_label.setText("Scanning the source for sensitive metadata…")
+        self.source_scan_label.setVisible(True)
+        self.source_scan_button.setEnabled(False)
+        self.source_scan_button.setText("Scanning…")
+
+        def work(_progress, _file_progress):
+            return services.scan_single(path, "standard")
+
+        self._source_scan_runner = TaskRunner(work, self)
+        self._source_scan_runner.finished.connect(
+            lambda result: self._on_source_scan_finished(result, token)
+        )
+        self._source_scan_runner.failed.connect(
+            lambda message: self._on_source_scan_failed(message, token)
+        )
+        self._source_scan_runner.start()
+
+    def _on_source_scan_finished(self, scan, token: int) -> None:
+        if token != self._source_scan_token:
+            return
+        self._source_scan_runner = None
+        self.source_scan_button.setEnabled(bool(self.selector.path()) and not self._busy)
+        self.source_scan_button.setText("Scan source for sensitive metadata")
+        report = getattr(scan, "privacy_report", None)
+        if report is None:
+            self.source_scan_label.setText("Sensitive preview unavailable for this image.")
+            return
+        if report.sensitive_count:
+            categories = sorted(
+                {
+                    category_label(item.category)
+                    for item in report.items
+                    if getattr(item, "is_sensitive", False)
+                }
+            )
+            self.source_scan_label.setText(
+                f"Detected {report.sensitive_count} sensitive field(s) in the source"
+                + (": " + ", ".join(categories) if categories else "")
+                + ". Cleaning removes only the selected profile/categories; verification reports what remains."
+            )
+        else:
+            self.source_scan_label.setText("No sensitive metadata was detected by the backend scan.")
+
+    def _on_source_scan_failed(self, _message: str, token: int) -> None:
+        if token != self._source_scan_token:
+            return
+        self._source_scan_runner = None
+        self.source_scan_button.setEnabled(bool(self.selector.path()) and not self._busy)
+        self.source_scan_button.setText("Scan source for sensitive metadata")
+        self.source_scan_label.setText(
+            "Sensitive preview unavailable. Select a valid image and try again."
+        )
+
+    def _on_output_changed(self, paths: List[str]) -> None:
+        if not paths:
+            self._output_manual = False
+        self._invalidate_result(
+            "The output path changed. Clean again to refresh the result."
+            if paths else ""
+        )
+        self._refresh_preview()
+        self._update_buttons()
+
+    def _on_custom_changed(self, _checked: bool) -> None:
+        self._invalidate_result(
+            "Custom categories changed. Clean again to refresh the result."
+        )
+        self._refresh_preview()
+        self._update_buttons()
+
+    def _current_profile(self) -> str:
+        return str(self.profile_combo.currentData() or "maximum")
+
+    def _refresh_profile(self) -> None:
+        profile_key = self._current_profile()
+        profile = services.profile_details(profile_key)
+        custom = profile_key == "custom"
+        self._invalidate_result(
+            "The cleaning profile changed. Clean again to refresh the result."
+        )
+        self.custom_card.setVisible(custom)
+        if profile is None:
+            self.profile_desc.setText("")
+            self.profile_note.setText("")
+            self.profile_categories.setText("")
+        else:
+            self.profile_desc.setText(profile.description)
+            self.profile_note.setText(profile.note)
+            if profile.categories:
+                self.profile_categories.setText(
+                    "Categories: " + ", ".join(category_label(c) for c in profile.categories)
+                )
+            else:
+                self.profile_categories.setText("Categories: choose below")
+        self._refresh_preview()
+        self._update_buttons()
+
+    def _selected_categories(self) -> List[str]:
+        profile_key = self._current_profile()
+        if profile_key == "custom":
+            return [key for key, box in self._custom_boxes.items() if box.isChecked()]
+        profile = services.profile_details(profile_key)
+        return list(profile.categories) if profile is not None else []
+
+    def apply_categories(self, categories: List[str]) -> None:
+        """Select the supplied categories under the Custom cleaning profile.
+
+        Used when navigating from a sensitive finding so the cleaning plan
+        starts on the categories that were actually detected.  Unsupported
+        category names are ignored; the user can still change the selection.
+        """
+        known = [c for c in categories if c in self._custom_boxes and c != "all"]
+        if not known:
+            return
+        index = self.profile_combo.findData("custom")
+        if index >= 0 and self.profile_combo.currentIndex() != index:
+            self.profile_combo.blockSignals(True)
+            self.profile_combo.setCurrentIndex(index)
+            self.profile_combo.blockSignals(False)
+        for key, box in self._custom_boxes.items():
+            box.blockSignals(True)
+            box.setChecked(key in known)
+            box.blockSignals(False)
+        self._refresh_profile()
+
+    def _refresh_preview(self) -> None:
+        clear_layout(self.preview_body)
+        if not config.EXIFTOOL_AVAILABLE:
+            self.exiftool_label.setText("Pillow fallback · ExifTool not found")
+        else:
+            self.exiftool_label.setText(f"ExifTool {config.EXIFTOOL_VERSION}")
+
+        input_path = self.selector.path()
+        output_path = self.output_selector.path()
+        profile_key = self._current_profile()
+        profile = services.profile_details(profile_key)
+        categories = self._selected_categories()
+        if input_path:
+            preview_label = QLabel()
+            preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            preview_label.setMaximumHeight(180)
+            pixmap = QPixmap(input_path)
+            if not pixmap.isNull():
+                preview_label.setPixmap(
+                    pixmap.scaled(
+                        420,
+                        170,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+            else:
+                preview_label.setText("Preview unavailable for this file")
+            self.preview_body.addWidget(preview_label)
+            try:
+                stat = Path(input_path).stat()
+                size_text = human_bytes(stat.st_size)
+            except (OSError, ValueError):
+                size_text = "unknown size"
+            dims = f"{pixmap.width()} × {pixmap.height()}" if not pixmap.isNull() else "unknown dimensions"
+            fmt = Path(input_path).suffix.lstrip(".").upper() or "unknown format"
+            self.preview_body.addWidget(
+                label(f"Source: {basename(input_path)} · {fmt} · {dims} · {size_text}", "mono", wrap=True)
+            )
+        else:
+            self.preview_body.addWidget(label("Select a source image to begin.", "muted"))
+        if profile:
+            self.preview_body.addWidget(
+                label(f"Profile: {profile.name}", "sectionTitle")
+            )
+        if categories:
+            self.preview_body.addWidget(
+                label(
+                    "Will remove: " + ", ".join(category_label(c) for c in categories),
+                    "muted",
+                    wrap=True,
+                )
+            )
+        elif profile_key == "custom":
+            self.preview_body.addWidget(
+                label("Select at least one custom category.", "faint")
+            )
+        if output_path:
+            self.preview_body.addWidget(
+                label(f"Output: {output_path}", "mono", wrap=True)
+            )
+            exists = Path(output_path).exists()
+            if exists:
+                self.preview_body.addWidget(
+                    label(
+                        "This output already exists. It will only be replaced after confirmation "
+                        "and successful validation.",
+                        "muted",
+                        wrap=True,
+                    )
+                )
+        else:
+            self.preview_body.addWidget(label("Choose an output file.", "faint"))
+
+        if "all" not in categories and profile_key != "maximum":
+            self.preview_body.addWidget(
+                label(
+                    "Selective cleaning: unselected categories may retain identifying information. "
+                    "Verification can return PARTIALLY CLEANED or SENSITIVE DATA REMAINS.",
+                    "faint",
+                    wrap=True,
+                )
+            )
+        self.preview_body.addWidget(
+            label(
+                "The original file is preserved. Cleaning writes a private temporary copy, "
+                "validates it, and only then replaces the output atomically.",
+                "faint",
+                wrap=True,
+            )
+        )
+        if not config.EXIFTOOL_AVAILABLE:
+            self.preview_body.addWidget(
+                label(
+                    "Without ExifTool, selective cleaning is refused and verification is reported "
+                    "as VERIFICATION FAILED rather than clean.",
+                    "muted",
+                    wrap=True,
+                )
+            )
+        self._sync_view()
+
+    def _sync_view(self) -> None:
+        has_input = bool(self.selector.path())
+        self.empty_state.setVisible(not has_input)
+        self.preview.setVisible(has_input and not self.result_card.isVisible())
+
+    def _invalidate_result(self, reason: str = "") -> None:
+        if not self.result_card.isVisible():
+            return
+        self.result_card.setVisible(False)
+        clear_layout(self.result_body)
+        self._sync_view()
+        if reason:
+            self.banner.show_message("info", "Previous cleaning result cleared", reason)
+
+    def _update_buttons(self) -> None:
+        has_input = bool(self.selector.path())
+        has_output = bool(self.output_selector.path())
+        valid = has_input and has_output
+        if self._current_profile() == "custom":
+            valid = valid and bool(self._selected_categories())
+        self.clean_button.setEnabled(valid and not self._busy)
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.selector.set_enabled(not busy)
+        if hasattr(self, "path_edit"):
+            self.path_edit.setEnabled(not busy)
+        if hasattr(self, "load_path_button"):
+            self.load_path_button.setEnabled(not busy)
+        if hasattr(self, "open_button"):
+            self.open_button.setEnabled(not busy)
+        if hasattr(self, "paste_button"):
+            self.paste_button.setEnabled(not busy)
+        if hasattr(self, "source_scan_button"):
+            self.source_scan_button.setEnabled(not busy and bool(self.selector.path()))
+        self.output_selector.set_enabled(not busy)
+        self.profile_combo.setEnabled(not busy)
+        self.empty_state.setEnabled(not busy)
+        for box in self._custom_boxes.values():
+            box.setEnabled(not busy)
+        self.clean_button.setText("Cleaning…" if busy else "Clean image")
+        self.reset_button.setEnabled(not busy)
+        if not busy:
+            self._update_buttons()
+        else:
+            self.clean_button.setEnabled(False)
+
+    # ------------------------------------------------------------------
+    def load_file(self, path: str) -> None:
+        self.selector.set_path(path)
+        if hasattr(self, "path_edit") and self.path_edit.text() != path:
+            self.path_edit.blockSignals(True)
+            self.path_edit.setText(path)
+            self.path_edit.blockSignals(False)
+
+    def load_manual_path(self) -> None:
+        if self._busy:
+            return
+        text = self.path_edit.text().strip()
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+            text = text[1:-1].strip()
+        if not text:
+            self.banner.show_message("warning", "Enter an image path", "Type or paste a path to an image file.")
+            return
+        candidate = Path(text).expanduser()
+        if not candidate.exists():
+            self.banner.show_message("error", "Image path not found", f"The path does not exist: {scrub_paths(text)}")
+            return
+        if not candidate.is_file():
+            self.banner.show_message("error", "Not a file", "The selected path is not a file.")
+            return
+        if candidate.suffix.lower() not in config.SUPPORTED_EXTENSIONS:
+            self.banner.show_message(
+                "error",
+                "Unsupported image format",
+                "Supported extensions are: " + ", ".join(sorted(config.SUPPORTED_EXTENSIONS)) + ".",
+            )
+            return
+        self.load_file(str(candidate))
+
+    def reset(self) -> None:
+        if self._busy:
+            return
+        self.selector.clear()
+        self.output_selector.clear()
+        self._output_manual = False
+        self.result_card.setVisible(False)
+        self.banner.setVisible(False)
+        self._source_scan_token += 1
+        self.source_scan_label.setText("")
+        self.source_scan_label.setVisible(False)
+        self._refresh_preview()
+        self._update_buttons()
+
+    def choose_file(self) -> None:
+        if not self._busy:
+            self.selector.browse()
+
+    def paste_image(self) -> None:
+        if self._busy:
+            return
+        path = save_clipboard_image()
+        if path is None:
+            self.banner.show_message("warning", "No image in clipboard", "Copy an image or screenshot first, then press Ctrl+V.")
+            return
+        self.load_file(str(path))
+        self.banner.show_message("success", "Image pasted from clipboard", f"Temporary copy saved as {path.name}.")
+
+    def dragEnterEvent(self, event) -> None:  # type: ignore[override]
+        mime = event.mimeData()
+        if mime is not None and (mime.hasUrls() or mime.hasImage()):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:  # type: ignore[override]
+        mime = event.mimeData()
+        if mime is None:
+            return
+        for url in mime.urls():
+            local = url.toLocalFile()
+            if local and Path(local).is_file():
+                self.load_file(local)
+                event.acceptProposedAction()
+                return
+        if mime.hasImage():
+            path = save_clipboard_image()
+            if path is not None:
+                self.load_file(str(path))
+                event.acceptProposedAction()
+
+    # ------------------------------------------------------------------
+    def start_clean(self) -> None:
+        if self._busy:
+            return
+        input_path = self.selector.path()
+        output_path = self.output_selector.path()
+        profile_key = self._current_profile()
+        categories = self._selected_categories()
+        if not input_path:
+            self.banner.show_message("warning", "No source image", "Select an image to clean.")
+            return
+        if not output_path:
+            self.banner.show_message("warning", "No output file", "Choose where to write the cleaned copy.")
+            return
+        if not categories:
+            self.banner.show_message(
+                "warning", "No categories selected", "Choose at least one custom category."
+            )
+            return
+        if input_path == output_path:
+            self.banner.show_message(
+                "error",
+                "Invalid output",
+                "The output must differ from the original. The original is never modified.",
+            )
+            return
+
+        profile = services.profile_details(profile_key)
+        profile_name = profile.name if profile else profile_key
+        output_exists = Path(output_path).exists()
+        details = [
+            f"Profile: {profile_name}",
+            "Categories: " + ", ".join(category_label(c) for c in categories),
+            f"Output: {output_path}",
+            "The original file will not be modified.",
+        ]
+        if output_exists:
+            details.append("The existing output will be replaced only after the new copy passes validation.")
+        if "all" not in categories:
+            details.append("Selective cleaning may leave unselected identifying metadata in place.")
+        confirmed = self.confirmer(
+            self,
+            "Confirm metadata removal",
+            f"Clean metadata from “{basename(input_path)}”?",
+            details="\n".join(details),
+            confirm_text="Clean image",
+            cancel_text="Cancel",
+            danger=output_exists,
+        )
+        if not confirmed:
+            return
+
+        if not self.controller.begin("Cleaning image metadata…"):
+            return
+        self.banner.setVisible(False)
+        self.result_card.setVisible(False)
+        self._set_busy(True)
+        self.banner.show_message(
+            "info",
+            "Cleaning image…",
+            "Writing a private temporary copy and validating it before replacing the output.",
+        )
+
+        def work(progress, _file_progress):
+            return services.clean_and_verify(
+                input_path=input_path,
+                output_path=output_path,
+                categories=categories,
+                overwrite=True,
+                profile=profile_key,
+                scan_mode="standard",
+                progress=progress,
+            )
+
+        self.runner = TaskRunner(work, self)
+        self.runner.progress.connect(self.controller.update)
+        self.runner.finished.connect(self._on_clean_finished)
+        self.runner.failed.connect(self._on_clean_failed)
+        self.runner.start()
+
+    def _on_clean_finished(self, outcome) -> None:
+        self._set_busy(False)
+        self.session.record_clean(outcome.removal, outcome.verification)
+        if outcome.removal.success:
+            verification = outcome.verification
+            if verification is not None and outcome_is_verified_clean(verification.outcome):
+                self.controller.end("Cleaning finished", "success")
+                self.banner.show_message(
+                    "success",
+                    "Metadata removal completed and verified clean",
+                    "The cleaned copy was validated and independent verification found no remaining targeted data.",
+                )
+            elif verification is not None:
+                self.controller.end("Cleaning finished", "warning")
+                self.banner.show_message(
+                    "warning",
+                    "Cleaning completed — not verified clean",
+                    "The output was written and validated, but independent verification found "
+                    f"remaining data ({outcome_headline(verification.outcome)}). Review the result below.",
+                )
+            else:
+                self.controller.end("Cleaning finished", "warning")
+                self.banner.show_message(
+                    "warning",
+                    "Cleaning completed — not verified",
+                    "The output was written and validated, but no independent verification result was produced.",
+                )
+        else:
+            self.controller.end("Cleaning failed", "error")
+            self.banner.show_message(
+                "error",
+                "Metadata removal failed",
+                scrub_paths("; ".join(outcome.removal.errors))
+                or "The backend did not produce a validated output.",
+            )
+        self._render_result(outcome)
+
+    def _on_clean_failed(self, message: str) -> None:
+        self._set_busy(False)
+        self.controller.end("Cleaning failed", "error")
+        self.banner.show_message("error", "Cleaning failed", message)
+
+    # ------------------------------------------------------------------
+    def _render_result(self, outcome) -> None:
+        clear_layout(self.result_body)
+        self.result_card.setVisible(True)
+        self._sync_view()
+        removal = outcome.removal
+        verification = outcome.verification
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        header.addWidget(label("CLEANING RESULT", "eyebrow"), 1)
+        header.addWidget(Badge("Success" if removal.success else "Failed",
+                               "CLEAN" if removal.success else "DANGER"))
+        self.result_body.addLayout(header)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(7)
+        rows = [
+            ("Engine", removal.method_used or "—"),
+            ("Output validated", "yes" if removal.output_validated else "no"),
+            ("Original size", human_bytes(removal.original_size)),
+            ("Cleaned size", human_bytes(removal.cleaned_size)),
+            ("Bytes stripped", human_bytes(removal.bytes_saved)),
+            ("Tags updated", str(removal.tags_updated_count) if removal.tags_updated_count is not None else "not reported"),
+            ("Output", str(removal.output_path)),
+        ]
+        for row_index, (key, value) in enumerate(rows):
+            grid.addWidget(label(key, "muted"), row_index, 0)
+            grid.addWidget(label(value, "mono", wrap=True), row_index, 1)
+        grid.setColumnStretch(1, 1)
+        self.result_body.addLayout(grid)
+
+        for error in removal.errors:
+            self.result_body.addWidget(label(f"Error: {safe_error_text(error)}", "muted", wrap=True))
+        for warning in removal.warnings[:8]:
+            self.result_body.addWidget(label(f"Warning: {safe_error_text(warning)}", "faint", wrap=True))
+
+        if verification is None:
+            if removal.success:
+                self.result_body.addWidget(
+                    label(
+                        "No verification result was produced. Treat the output as unverified.",
+                        "muted",
+                        wrap=True,
+                    )
+                )
+            return
+
+        self.result_body.addWidget(label("INDEPENDENT VERIFICATION", "eyebrow"))
+        outcome_row = QHBoxLayout()
+        outcome_row.setSpacing(9)
+        outcome_row.addWidget(
+            Badge(outcome_headline(verification.outcome),
+                  outcome_badge_level(verification.outcome))
+        )
+        outcome_row.addStretch(1)
+        self.result_body.addLayout(outcome_row)
+        self.result_body.addWidget(
+            label(scrub_paths(verification.outcome_reason), "muted", wrap=True)
+        )
+        if not outcome_is_verified_clean(verification.outcome):
+            self.result_body.addWidget(
+                label(
+                    "This output is not verified clean. Review the remaining findings before publishing.",
+                    "faint",
+                    wrap=True,
+                )
+            )
+
+        checks_card = Card(tone="soft")
+        checks_card.body.addWidget(label("Category checks", "statLabel"))
+        for check in verification.category_checks:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(label(category_label(check.category), "muted"), 1)
+            row.addWidget(
+                Badge(
+                    "Clean" if check.status.value == "PASS" else f"{len(check.found_tags)} remaining",
+                    "CLEAN" if check.status.value == "PASS" else "WARNING",
+                )
+            )
+            checks_card.add_layout(row)
+        self.result_body.addWidget(checks_card)
+
+        if verification.remaining_sensitive_tags:
+            self.result_body.addWidget(label("Remaining sensitive tags", "statLabel"))
+            for item in verification.remaining_sensitive_tags[:12]:
+                self.result_body.addWidget(
+                    label(
+                        f"• [{item.risk_level.value}] {item.tag_name}: {item.value_preview}",
+                        "muted",
+                        wrap=True,
+                    )
+                )
+        if verification.comparison:
+            comp = verification.comparison
+            self.result_body.addWidget(
+                label(
+                    f"Before/after: {comp.before_total} tags → {comp.after_total} tags; "
+                    f"risk {comp.before_risk_score}/100 → {comp.after_risk_score}/100; "
+                    f"sensitive removed {comp.sensitive_removed_count}, remaining {comp.sensitive_remaining_count}.",
+                    "muted",
+                    wrap=True,
+                )
+            )
+        if verification.limitations:
+            for limitation in verification.limitations[:8]:
+                self.result_body.addWidget(
+                    label(f"Limitation: {scrub_paths(limitation)}", "faint", wrap=True)
+                )
+
+        action_row = QHBoxLayout()
+        action_row.addStretch(1)
+        open_button = themed_button(
+            "Open output folder", "folder", role="muted", size=16, variant="ghost"
+        )
+        open_button.setEnabled(Path(removal.output_path).exists())
+        open_button.clicked.connect(
+            lambda: open_in_file_manager(removal.output_path)
+        )
+        action_row.addWidget(open_button)
+        self.result_body.addLayout(action_row)

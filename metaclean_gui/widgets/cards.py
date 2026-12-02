@@ -1,0 +1,392 @@
+"""Reusable cards, badges, banners and empty states."""
+
+from __future__ import annotations
+
+from typing import Callable, Optional
+
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from metaclean_gui.util import (
+    button,
+    label,
+    repolish,
+    set_property,
+    set_themed_icon,
+    themed_button,
+    themed_icon_label,
+)
+
+
+class Card(QFrame):
+    def __init__(self, parent: QWidget | None = None, *, tone: str | None = None,
+                 accent: bool = False) -> None:
+        super().__init__(parent)
+        self.setProperty("card", True)
+        if tone:
+            self.setProperty("tone", tone)
+        if accent:
+            self.setProperty("accent", True)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.body = QVBoxLayout(self)
+        self.body.setContentsMargins(20, 18, 20, 18)
+        self.body.setSpacing(12)
+
+    def add(self, widget: QWidget, stretch: int = 0) -> QWidget:
+        self.body.addWidget(widget, stretch)
+        return widget
+
+    def add_layout(self, layout) -> None:
+        self.body.addLayout(layout)
+
+
+class StatCard(Card):
+    def __init__(self, title: str, value: str = "0", hint: str = "",
+                 icon_name: str = "dashboard", parent: QWidget | None = None) -> None:
+        super().__init__(parent, tone="alt")
+        self.body.setContentsMargins(16, 14, 16, 14)
+        self.body.setSpacing(8)
+
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        tile = QFrame()
+        tile.setObjectName("iconTile")
+        tile.setFixedSize(38, 38)
+        tile_layout = QHBoxLayout(tile)
+        tile_layout.setContentsMargins(0, 0, 0, 0)
+        glyph = themed_icon_label(icon_name, 19, "primary")
+        glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tile_layout.addWidget(glyph)
+        top.addWidget(tile)
+        self.title_label = label(title.upper(), "statLabel")
+        top.addWidget(self.title_label, 1)
+        self.body.addLayout(top)
+
+        self.value_label = label(value, "statValue")
+        self.body.addWidget(self.value_label)
+        self.hint_label = label(hint, "statHint", wrap=True)
+        self.hint_label.setVisible(bool(hint))
+        self.body.addWidget(self.hint_label)
+
+    def set_value(self, value: str | int, hint: str | None = None) -> None:
+        self.value_label.setText(str(value))
+        if hint is not None:
+            self.hint_label.setText(hint)
+            self.hint_label.setVisible(bool(hint))
+
+
+class Badge(QLabel):
+    def __init__(self, text: str = "", level: str = "NEUTRAL",
+                 parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setObjectName("badge")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.set_level(level)
+
+    def set_level(self, level: str) -> None:
+        set_property(self, "level", level)
+
+    def set_badge(self, text: str, level: str) -> None:
+        self.setText(text)
+        self.set_level(level)
+
+
+class StatusPill(QLabel):
+    def __init__(self, text: str = "", level: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setObjectName("statusPill")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        if level:
+            self.setProperty("level", level)
+
+    def set_status(self, text: str, level: str = "") -> None:
+        self.setText(text)
+        set_property(self, "level", level)
+
+
+class SectionHeader(QWidget):
+    def __init__(self, title: str, subtitle: str = "",
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2)
+        column.addWidget(label(title, "sectionTitle"))
+        if subtitle:
+            column.addWidget(label(subtitle, "muted", wrap=True))
+        layout.addLayout(column, 1)
+        self.actions = QHBoxLayout()
+        self.actions.setContentsMargins(0, 0, 0, 0)
+        self.actions.setSpacing(8)
+        layout.addLayout(self.actions)
+
+    def add_action(self, widget: QWidget) -> QWidget:
+        self.actions.addWidget(widget)
+        return widget
+
+
+class Banner(QFrame):
+    """Inline information, success, warning or error banner."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("banner")
+        self.setProperty("level", "info")
+        self.setVisible(False)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(13, 11, 13, 11)
+        layout.setSpacing(10)
+        self.icon_label = QLabel()
+        self.icon_label.setFixedSize(20, 20)
+        layout.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2)
+        self.title_label = label("", "bannerTitle")
+        self.text_label = label("", "bannerText", wrap=True)
+        column.addWidget(self.title_label)
+        column.addWidget(self.text_label)
+        layout.addLayout(column, 1)
+        self.close_button = QPushButton("×")
+        self.close_button.setObjectName("iconButton")
+        self.close_button.setFixedSize(26, 26)
+        self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_button.clicked.connect(self.hide)
+        layout.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignTop)
+
+    def show_message(self, level: str, title: str, text: str = "") -> None:
+        level = level if level in ("info", "success", "warning", "error") else "info"
+        set_property(self, "level", level)
+        names = {
+            "info": "about",
+            "success": "check",
+            "warning": "alert",
+            "error": "alert",
+        }
+        roles = {
+            "info": "info",
+            "success": "success",
+            "warning": "warning",
+            "error": "danger",
+        }
+        set_themed_icon(self.icon_label, names[level], roles[level], 18)
+        self.title_label.setText(title)
+        self.text_label.setText(text)
+        self.text_label.setVisible(bool(text))
+        self.setVisible(True)
+
+
+def top_aligned(widget: QWidget) -> QWidget:
+    """Wrap a widget so a stretching parent keeps it at its natural height."""
+    holder = QWidget()
+    layout = QVBoxLayout(holder)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    layout.addWidget(widget)
+    layout.addStretch(1)
+    return holder
+
+
+class EmptyState(Card):
+    """Centred guidance shown before a page has anything to display.
+
+    The content can be updated in place so a page can move from "nothing
+    selected" to "ready to run" without replacing widgets or changing layout.
+    """
+
+    def __init__(self, title: str, message: str, icon_name: str = "search",
+                 action_text: str = "", action: Optional[Callable[[], None]] = None,
+                 parent: QWidget | None = None, *, action_icon: str = "",
+                 compact: bool = False) -> None:
+        super().__init__(parent, tone="soft")
+        self._action = action
+        self._compact = compact
+        if compact:
+            self.body.setContentsMargins(20, 22, 20, 22)
+            self.body.setSpacing(6)
+        else:
+            self.body.setContentsMargins(28, 32, 28, 32)
+            self.body.setSpacing(10)
+        self.body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.glyph = themed_icon_label(icon_name, 28 if compact else 38, "primary")
+        self.glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.body.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        self.title_label = label(title, "emptyTitle")
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setWordWrap(True)
+        self.body.addWidget(self.title_label)
+
+        self._text_width = 440 if compact else 560
+        self.text_label = label(message, "emptyText", wrap=True)
+        self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.text_label.setFixedWidth(self._text_width)
+        self.text_label.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum
+        )
+        self._fit_text()
+        self.body.addWidget(self.text_label, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        self.action_button: Optional[QPushButton] = None
+        if action_text and action is not None:
+            if action_icon:
+                self.action_button = themed_button(
+                    action_text, action_icon, role="onPrimary", size=16, variant="primary"
+                )
+            else:
+                self.action_button = button(action_text, variant="primary")
+            self.action_button.clicked.connect(self._invoke_action)
+            self.body.addWidget(self.action_button, 0, Qt.AlignmentFlag.AlignHCenter)
+
+    def _invoke_action(self) -> None:
+        if self._action is not None:
+            self._action()
+
+    def _fit_text(self) -> None:
+        """Size the wrapped message to its fixed width.
+
+        A centred wrapped label inside a vertical layout keeps its one-line
+        height, which clips longer guidance, so the height is derived from the
+        width explicitly instead.
+        """
+        height = self.text_label.heightForWidth(self._text_width)
+        if height > 0:
+            self.text_label.setFixedHeight(height)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._fit_text()
+
+    def set_content(self, title: str, message: str) -> None:
+        self.title_label.setText(title)
+        self.text_label.setText(message)
+        self._fit_text()
+
+    def set_action(self, text: str, action: Callable[[], None],
+                   icon_name: str = "") -> None:
+        self._action = action
+        if self.action_button is None:
+            return
+        self.action_button.setText(text)
+        if icon_name:
+            set_themed_icon(self.action_button, icon_name, "white", 16)
+
+    def set_action_visible(self, visible: bool) -> None:
+        if self.action_button is not None:
+            self.action_button.setVisible(visible)
+
+    def set_icon(self, name: str) -> None:
+        set_themed_icon(self.glyph, name, "primary", 28 if self._compact else 38)
+
+
+class RiskSummaryCard(Card):
+    """Compact display of the backend's real risk score and level."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent, accent=True)
+        self.body.setSpacing(10)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        text_column = QVBoxLayout()
+        text_column.setContentsMargins(0, 0, 0, 0)
+        text_column.setSpacing(2)
+        text_column.addWidget(label("PRIVACY RISK", "eyebrow"))
+        self.badge = Badge("—", "NEUTRAL")
+        text_column.addWidget(self.badge)
+        top.addLayout(text_column, 1)
+        score_row = QHBoxLayout()
+        score_row.setSpacing(2)
+        score_row.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.score_label = label("—", "bigScore")
+        self.score_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        score_row.addWidget(self.score_label)
+        suffix = label("/ 100", "scoreSuffix")
+        suffix.setAlignment(Qt.AlignmentFlag.AlignBottom)
+        score_row.addWidget(suffix)
+        top.addLayout(score_row)
+        self.body.addLayout(top)
+
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setValue(0)
+        self.bar.setTextVisible(False)
+        self.body.addWidget(self.bar)
+
+        self.narrative = label("No scan has been run yet.", "muted", wrap=True)
+        self.body.addWidget(self.narrative)
+
+        self.detail = label("", "faint", wrap=True)
+        self.detail.setVisible(False)
+        self.body.addWidget(self.detail)
+
+    def set_report(self, report) -> None:
+        if report is None:
+            self.badge.set_badge("—", "NEUTRAL")
+            self.score_label.setText("—")
+            self.bar.setValue(0)
+            self.narrative.setText("No privacy report was produced.")
+            self.detail.setVisible(False)
+            return
+        level = report.overall_risk.value
+        self.badge.set_badge(level, level)
+        self.score_label.setText(str(report.risk_score))
+        self.bar.setValue(int(report.risk_score))
+        self.narrative.setText(report.summary_narrative or "")
+        if report.score_explanation:
+            self.detail.setText(report.score_explanation)
+            self.detail.setVisible(True)
+        else:
+            self.detail.setVisible(False)
+
+
+class KeyValueGrid(Card):
+    """Two-column key/value summary card."""
+
+    def __init__(self, title: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent, tone="alt")
+        self.body.setSpacing(8)
+        if title:
+            self.body.addWidget(label(title, "sectionTitle"))
+        self._grid = QVBoxLayout()
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(7)
+        self.body.addLayout(self._grid)
+        self._rows: list[tuple[QLabel, QLabel]] = []
+
+    def add_row(self, key: str, value: str = "—") -> None:
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        key_label = label(key, "muted")
+        key_label.setMinimumWidth(150)
+        value_label = label(value, "mono", wrap=True)
+        value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(key_label, 0)
+        row.addWidget(value_label, 1)
+        self._grid.addLayout(row)
+        self._rows.append((key_label, value_label))
+
+    def set_value(self, key: str, value: str) -> None:
+        for key_label, value_label in self._rows:
+            if key_label.text() == key:
+                value_label.setText(value)
+                return
