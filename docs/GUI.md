@@ -11,9 +11,9 @@ replaces, patches or bypasses backend logic; it calls the same modules that
 
 ## Screenshots
 
-| Scanner: sensitive findings + location | Cleaner: verified result | Reports: redacted preview |
+| Scanner: compact results | Cleaner: verified result | Reports: original summary |
 | --- | --- | --- |
-| ![Scanner](images/qa-scanner-sensitive-gps.png) | ![Cleaner](images/qa-cleaner-verified.png) | ![Reports](images/qa-reports-preview.png) |
+| ![Scanner](images/scanner-redesign-dark-compact.png) | ![Cleaner](images/qa-cleaner-verified.png) | ![Reports](images/reports-original-design-final.png) |
 
 ---
 
@@ -124,7 +124,7 @@ desktop launch works.
 | Page | Shortcut | Purpose |
 | --- | --- | --- |
 | Dashboard | `Ctrl+1` | Session overview, real session counters, recent operations, quick scan/clean. |
-| Metadata Scanner | `Ctrl+2` | Read-only scan with image preview, privacy score, sensitive-data analysis, GPS/location section and filterable metadata table. |
+| Metadata Scanner | `Ctrl+2` | Read-only scan with image preview, compact privacy score, expandable sensitive findings, GPS/location section and a filterable metadata browser. |
 | Privacy Cleaner | `Ctrl+3` | Write a sanitized copy, then run independent verification. |
 | Verification | `Ctrl+4` | Re-open and re-scan any image, with optional before/after comparison. |
 | Batch Processing | `Ctrl+5` | Scan or clean a directory with per-file isolation and progress. |
@@ -161,15 +161,20 @@ Global keyboard shortcuts:
 - Open, Paste, drag-and-drop and manual paths all pass through one validation and scan workflow; Open and manual load auto-start the scan.
 - Clipboard imports accept actual image pixel data only; text/HTML/URLs are ignored. `QClipboard.image()`, `QClipboard.pixmap()` and `QMimeData.imageData()` are tried, so screenshots and copied browser images work even on Linux systems whose clipboard data has no filename. Pasted images are saved as application-controlled temporary PNG files with restrictive permissions; old files are cleaned up after 24 hours, and a file still in use is never removed.
 - Scan modes: `standard`, `deep`, `privacy`, `full`.
-- Results include an image preview, filename/format/dimensions/size, backend risk score, privacy narrative, **Sensitive Data Analysis** (severity, field, value, category, explanation, recommended action, and whether the Cleaner targets that category), **Location & GPS** details, and grouped metadata sections. Clean images show a short positive message instead of an empty findings table.
+- Results are ordered for reading: compact **Privacy Risk**, **Sensitive Data Analysis**, **Location & GPS** (only when GPS data exists), the metadata browser, then file overview, image preview and container analysis.
+- **Privacy Risk** shows the backend score and severity, a short explanation, top concerns, and a collapsible **How is this score calculated?** panel with the real formula, per-level contributions, caps and the heuristic disclaimer. It is never presented as a probability.
+- **Sensitive Data Analysis** shows summary counters, a raw-tag/assessed/sensitive count breakdown, and expandable finding rows. Each row shows severity, field, category and a value preview; expanded details include the full masked-aware value, why it matters, the recommended action and copy/view controls. Severity counters count only the sensitive findings displayed, not every assessed field.
+- **Location & GPS** stays compact with latitude, longitude and altitude, plus a warning. **View GPS Details** reveals every existing GPS field and the copy/map/lookup actions. Reverse geocoding remains opt-in and is never automatic.
+- The metadata browser has a compact category rail whose counts match the fields rendered in the browser, search, severity and sensitive-only filters, mask values, expand/collapse all, and copy all. **Informational** groups file, format and technical fields.
+- Clean images show a short positive message instead of empty finding rows.
 - After a scan, the grouped metadata area opens automatically with search, category/severity filters, sensitive-only filter, value masking and copy actions. Sections are **File Information**, **Camera Information**, **Date & Time**, **Author & Personal Information** and **Other Metadata**. File Information and the core camera/date sections open by default; Author and Other start collapsed. **Hide all metadata** collapses the whole area, and **Show all metadata** restores it. GPS remains in the dedicated **Location & GPS** card above and is not duplicated in the generic list.
 - Every metadata property has its own aligned row: label on the left, value beside it, risk indicator where the backend classifies it as sensitive, and a copy-value button. Section headers provide **Copy section**; **Expand all** / **Collapse all** control the whole list.
 - Long values show a short preview plus **View**, which opens a read-only plain-text dialog with the complete value. Per-row and section copies use the complete value unless **Mask values** is enabled.
 - Loading another image clears the previous image's results immediately.
 
-![Scanner grouped metadata sections](images/gui-scanner-metadata-sections.png)
+![Scanner compact results, dark theme](images/scanner-redesign-dark-compact.png)
 
-Light theme: ![Scanner grouped metadata sections, light theme](images/gui-light-scanner-sections.png)
+Light theme: ![Scanner compact results, light theme](images/scanner-redesign-light-compact.png)
 - Invalid, unsupported, corrupted or inaccessible paths show an error banner and do not crash the page.
 - Scanning is read-only; the original file is never modified.
 

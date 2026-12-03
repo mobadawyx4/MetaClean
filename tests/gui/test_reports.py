@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from metaclean_gui.widgets.cards import RiskSummaryCard, ScannerRiskSummaryCard
+
 from .helpers import process_events, wait_until_idle
 
 
@@ -20,6 +22,23 @@ def _preview(window, qapp, image: Path, report_path: Path, *, report_format: str
     wait_until_idle(window.controller)
     process_events(qapp)
     return page
+
+
+def test_report_summary_uses_the_legacy_risk_card(
+    window, qapp, jpeg_with_gps_and_date: Path, tmp_path: Path
+) -> None:
+    page = _preview(window, qapp, jpeg_with_gps_and_date, tmp_path / "summary.json")
+    report = page._bundle.scan.privacy_report
+    legacy_cards = page.findChildren(RiskSummaryCard)
+    compact_cards = page.findChildren(ScannerRiskSummaryCard)
+
+    assert legacy_cards, "Reports must keep the original risk summary card"
+    assert compact_cards == [], "Scanner-only risk card must not leak into Reports"
+    card = legacy_cards[-1]
+    assert card.score_label.text() == str(report.risk_score)
+    assert card.narrative.text() == (report.summary_narrative or "")
+    assert card.detail.text() == (report.score_explanation or "")
+    assert card.detail.isVisible() is bool(report.score_explanation)
 
 
 def test_report_export_is_redacted_by_default(

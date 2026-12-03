@@ -123,6 +123,8 @@ _ICONS: Dict[str, str] = {
         '<path d="M12 14v2.5"/>'
     ),
     "arrow-right": ('<path d="M5 12h14"/><path d="m14 7 5 5-5 5"/>'),
+    "chevron-down": ('<path d="m6 9 6 6 6-6"/>'),
+    "chevron-right": ('<path d="m9 6 6 6-6 6"/>'),
     "open": (
         '<path d="M14 4h6v6"/><path d="m20 4-8.5 8.5"/>'
         '<path d="M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/>'

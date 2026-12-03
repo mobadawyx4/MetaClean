@@ -689,6 +689,78 @@ QLabel#summaryHint {
     color: $faint;
     font-size: 8.5pt;
 }
+QLabel#riskScore {
+    font-size: 30pt;
+    font-weight: 700;
+    color: $text;
+}
+QLabel#riskConcernTitle {
+    color: $faint;
+    font-size: 8pt;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+}
+QLabel#riskConcern {
+    color: $muted;
+    font-size: 9.5pt;
+}
+QLabel#riskComponent {
+    color: $faint;
+    font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+    font-size: 8.5pt;
+}
+QLabel#severityCounter {
+    background: $surface_alt;
+    color: $muted;
+    border: 1px solid $border;
+    border-radius: 9px;
+    padding: 3px 10px;
+    font-size: 8.5pt;
+    font-weight: 700;
+}
+QLabel#severityCounter[level="CRITICAL"] { background: $critical_soft; color: $critical; border-color: $critical; }
+QLabel#severityCounter[level="HIGH"]     { background: $danger_soft;   color: $danger;   border-color: $danger; }
+QLabel#severityCounter[level="MEDIUM"]   { background: $warning_soft;  color: $warning;  border-color: $warning; }
+QLabel#severityCounter[level="LOW"]      { background: $success_soft;  color: $success;  border-color: $success; }
+QFrame[findingRow="true"] {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid $border;
+}
+QFrame[findingRow="true"]:hover {
+    background: $surface_hover;
+}
+QFrame[findingRow="true"][selected="true"] {
+    background: $surface_hover;
+    border-left: 2px solid $primary;
+}
+QLabel#findingField {
+    font-size: 9.5pt;
+    font-weight: 600;
+    color: $text;
+}
+QLabel#findingCategory {
+    color: $faint;
+    font-size: 8.5pt;
+}
+QLabel#findingValue {
+    color: $muted;
+    font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+    font-size: 8.5pt;
+}
+QLabel#findingDetailKey {
+    color: $faint;
+    font-size: 8.5pt;
+    font-weight: 600;
+}
+QLabel#findingDetailValue {
+    color: $muted;
+    font-size: 9pt;
+}
+QScrollArea#findingsScroll {
+    background: transparent;
+    border: 0;
+}
 """
 )
 

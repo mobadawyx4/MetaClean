@@ -9,7 +9,7 @@ The public API keeps backward-compatible attributes used by existing tests:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPixmap, QTextOption
@@ -49,6 +49,7 @@ from metaclean_gui.util import (
     clear_layout,
     label,
     repolish,
+    set_property,
     set_themed_icon,
     themed_button,
     themed_icon_label,
@@ -252,189 +253,434 @@ class RiskDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class FindingRow(QFrame):
+    """One expandable sensitive finding with masked-aware detail."""
+
+    selected = Signal(int)
+
+    def __init__(
+        self,
+        index: int,
+        item: RiskAssessmentItem,
+        *,
+        full_value: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.index = index
+        self.item = item
+        self.full_value = full_value or item.value_preview
+        self._expanded = False
+        self._masked = False
+        self.setProperty("findingRow", True)
+        self.setProperty("selected", False)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        header = QWidget()
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(12, 9, 12, 7)
+        header_layout.setSpacing(9)
+        self.badge = Badge(item.risk_level.value.title(), item.risk_level.value)
+        header_layout.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
+        self.field_label = label(item.tag_name, "findingField")
+        self.field_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        self.field_label.setToolTip(
+            f"Tag: {item.tag_name}\nCategory: {category_label(item.category)}"
+        )
+        header_layout.addWidget(self.field_label, 1, Qt.AlignmentFlag.AlignTop)
+        self.category_label = label(category_label(item.category), "findingCategory")
+        header_layout.addWidget(self.category_label, 0, Qt.AlignmentFlag.AlignTop)
+        self.toggle_button = QPushButton()
+        self.toggle_button.setObjectName("iconButton")
+        self.toggle_button.setFixedSize(26, 26)
+        self.toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggle_button.setToolTip("Show finding details")
+        self.toggle_button.setAccessibleName(f"Show details for {item.tag_name}")
+        set_themed_icon(self.toggle_button, "chevron-right", "muted", 14)
+        self.toggle_button.clicked.connect(self._toggle)
+        header_layout.addWidget(self.toggle_button, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(header)
+
+        value_row = QHBoxLayout()
+        value_row.setContentsMargins(12, 0, 12, 8)
+        value_row.setSpacing(8)
+        self.value_label = label("", "findingValue", wrap=True)
+        self.value_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        value_row.addWidget(self.value_label, 1)
+        self.copy_value_button = QPushButton()
+        self.copy_value_button.setObjectName("iconButton")
+        self.copy_value_button.setFixedSize(26, 26)
+        self.copy_value_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.copy_value_button.setToolTip("Copy this value")
+        self.copy_value_button.setAccessibleName(f"Copy {item.tag_name} value")
+        set_themed_icon(self.copy_value_button, "copy", "muted", 14)
+        self.copy_value_button.clicked.connect(self._copy_value)
+        value_row.addWidget(self.copy_value_button, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(value_row)
+
+        self.details = QWidget()
+        details_layout = QVBoxLayout(self.details)
+        details_layout.setContentsMargins(12, 2, 12, 12)
+        details_layout.setSpacing(7)
+        self.detail_grid = QGridLayout()
+        self.detail_grid.setHorizontalSpacing(12)
+        self.detail_grid.setVerticalSpacing(5)
+        self.detail_grid.setColumnStretch(1, 1)
+        details_layout.addLayout(self.detail_grid)
+        self._detail_values: Dict[str, QLabel] = {}
+        self._build_details()
+        self.view_button = themed_button(
+            "View full value", "eye", role="muted", size=13, variant="ghost"
+        )
+        self.view_button.clicked.connect(self._show_full)
+        details_layout.addWidget(self.view_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.details.setVisible(False)
+        layout.addWidget(self.details)
+
+        self._refresh()
+
+    # ------------------------------------------------------------------
+    def _build_details(self) -> None:
+        cleaner_text = (
+            "Targeted by a cleaning category"
+            if self.item.category in config.METADATA_CATEGORIES
+            else "Not targeted by any cleaning category"
+        )
+        rows = (
+            ("Field", self.item.tag_name),
+            ("Category", category_label(self.item.category)),
+            ("Detected value", ""),
+            ("Why it matters", self.item.explanation),
+            ("Recommended action", self.item.recommendation),
+            ("Cleaner", cleaner_text),
+        )
+        for row, (key, value) in enumerate(rows):
+            key_label = label(key, "findingDetailKey")
+            key_label.setFixedWidth(130)
+            key_label.setAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+            )
+            value_label = label(value, "findingDetailValue", wrap=True)
+            value_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            self.detail_grid.addWidget(key_label, row, 0, Qt.AlignmentFlag.AlignTop)
+            self.detail_grid.addWidget(value_label, row, 1, Qt.AlignmentFlag.AlignTop)
+            self._detail_values[key] = value_label
+
+    def _masked_placeholder(self) -> str:
+        return "•••••• hidden while Mask values is enabled"
+
+    def _preview_value(self) -> str:
+        if self._masked:
+            return self._masked_placeholder()
+        return self.item.value_preview or "(empty)"
+
+    def _full_display_value(self) -> str:
+        if self._masked:
+            return self._masked_placeholder()
+        return self.full_value or "(empty)"
+
+    def _refresh(self) -> None:
+        self.value_label.setText(self._preview_value())
+        # Never put the raw value in a tooltip: tooltips can be captured by
+        # screen recorders just like visible text.
+        self.value_label.setToolTip(
+            "Sensitive value hidden while Mask values is enabled."
+            if self._masked
+            else "Use the copy button or View full value to inspect this field."
+        )
+        self.copy_value_button.setEnabled(bool(self.full_value) and not self._masked)
+        detail = self._detail_values.get("Detected value")
+        if detail is not None:
+            detail.setText(self._full_display_value())
+        self.view_button.setVisible(
+            not self._masked
+            and len(self.full_value) > max(80, len(self.item.value_preview))
+        )
+
+    def displayed_value(self) -> str:
+        return self._full_display_value()
+
+    def set_masked(self, masked: bool) -> None:
+        self._masked = bool(masked)
+        self._refresh()
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._expanded = bool(expanded)
+        self.details.setVisible(self._expanded)
+        self.toggle_button.setToolTip(
+            "Hide finding details" if self._expanded else "Show finding details"
+        )
+        self.toggle_button.setAccessibleName(
+            f"{'Hide' if self._expanded else 'Show'} details for {self.item.tag_name}"
+        )
+        set_themed_icon(
+            self.toggle_button,
+            "chevron-down" if self._expanded else "chevron-right",
+            "muted",
+            14,
+        )
+
+    def _toggle(self) -> None:
+        self.set_expanded(not self._expanded)
+
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.selected.emit(self.index)
+        super().mousePressEvent(event)
+
+    def set_selected(self, selected: bool) -> None:
+        set_property(self, "selected", bool(selected))
+
+    def _copy_value(self) -> None:
+        if self._masked:
+            return
+        QGuiApplication.clipboard().setText(self.full_value)
+
+    def _show_full(self) -> None:
+        if self._masked:
+            return
+        prop = Property(
+            label=self.item.tag_name,
+            value=self.full_value,
+            category=self.item.category,
+            risk=self.item.risk_level.value,
+            sensitive=True,
+            raw_name=self.item.tag_name,
+            group=self.item.group or "",
+        )
+        MetadataValueDialog(prop, self).exec()
+
+
 class SensitiveFindingsCard(Card):
+    """Compact summary plus expandable sensitive finding rows."""
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._navigate_cleaner = None
-        self.body.setSpacing(10)
+        self._rows: List[RiskAssessmentItem] = []
+        self.finding_rows: List[FindingRow] = []
+        self._selected_index = -1
+        self._masked = False
+        self.body.setSpacing(9)
+
         header = QHBoxLayout()
         header.setSpacing(8)
         header.addWidget(label("SENSITIVE DATA ANALYSIS", "eyebrow"))
+        self.count_badge = Badge("0 detected", "NEUTRAL")
+        header.addWidget(self.count_badge)
         header.addStretch(1)
-        self.cleaner_button = themed_button("Open in Cleaner", "clean", role="text", size=14, variant="ghost")
-        self.cleaner_button.clicked.connect(self._open_cleaner)
-        self.cleaner_button.setVisible(False)
-        header.addWidget(self.cleaner_button)
-        self.copy_selected_button = themed_button(
-            "Copy selected", "reports", role="text", size=14, variant="ghost"
-        )
-        self.copy_selected_button.setToolTip("Copy the value of the selected sensitive finding")
-        self.copy_selected_button.clicked.connect(self._copy_selected)
-        self.copy_selected_button.setEnabled(False)
-        header.addWidget(self.copy_selected_button)
-        self.copy_button = themed_button("Copy findings", "reports", role="text", size=14, variant="ghost")
-        self.copy_button.clicked.connect(self._copy)
-        header.addWidget(self.copy_button)
         self.body.addLayout(header)
+
         self.summary_label = label("No scan loaded.", "muted", wrap=True)
         self.body.addWidget(self.summary_label)
         self.counts_label = label("", "faint", wrap=True)
         self.body.addWidget(self.counts_label)
-        self.table = QTableView()
-        self.table.setMinimumHeight(180)
-        self.table.setMaximumHeight(320)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
-        self.table.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
-        self.body.addWidget(self.table)
+
+        self.counters_row = QHBoxLayout()
+        self.counters_row.setSpacing(6)
+        self.counter_labels: Dict[str, QLabel] = {}
+        for level in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
+            pill = QLabel(f"{level.title()} 0")
+            pill.setObjectName("severityCounter")
+            pill.setProperty("level", level)
+            self.counter_labels[level] = pill
+            self.counters_row.addWidget(pill)
+        self.counters_row.addStretch(1)
+        self.body.addLayout(self.counters_row)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.cleaner_button = themed_button(
+            "Open in Cleaner", "clean", role="onPrimary", size=15, variant="primary"
+        )
+        self.cleaner_button.clicked.connect(self._open_cleaner)
+        self.cleaner_button.setVisible(False)
+        actions.addWidget(self.cleaner_button)
+        self.copy_selected_button = themed_button(
+            "Copy selected", "copy", role="text", size=14, variant="ghost"
+        )
+        self.copy_selected_button.setToolTip(
+            "Copy the value of the selected sensitive finding"
+        )
+        self.copy_selected_button.clicked.connect(self._copy_selected)
+        self.copy_selected_button.setEnabled(False)
+        actions.addWidget(self.copy_selected_button)
+        self.copy_button = themed_button(
+            "Copy findings", "copy", role="text", size=14, variant="ghost"
+        )
+        self.copy_button.clicked.connect(self._copy)
+        self.copy_button.setEnabled(False)
+        actions.addWidget(self.copy_button)
+        actions.addStretch(1)
+        self.body.addLayout(actions)
+
+        self.findings_scroll = QScrollArea()
+        self.findings_scroll.setObjectName("findingsScroll")
+        self.findings_scroll.setWidgetResizable(True)
+        self.findings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.findings_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.findings_scroll.setMinimumHeight(120)
+        self.findings_scroll.setMaximumHeight(420)
+        self.findings_container = QWidget()
+        self.findings_layout = QVBoxLayout(self.findings_container)
+        self.findings_layout.setContentsMargins(0, 0, 0, 0)
+        self.findings_layout.setSpacing(0)
+        self.findings_layout.addStretch(1)
+        self.findings_scroll.setWidget(self.findings_container)
+        self.findings_scroll.setVisible(False)
+        self.body.addWidget(self.findings_scroll)
+
         self.note = label(
             "Risk classification is a documented heuristic indicator. It helps prioritize review; it is not a probability or a scientifically validated security measurement.",
             "faint",
             wrap=True,
         )
         self.body.addWidget(self.note)
-        self._rows: List[RiskAssessmentItem] = []
+
+    # ------------------------------------------------------------------
+    def _set_counter(self, level: str, count: int) -> None:
+        pill = self.counter_labels.get(level)
+        if pill is not None:
+            pill.setText(f"{level.title()} {count}")
+
+    def _clear_findings(self) -> None:
+        while self.findings_layout.count():
+            item = self.findings_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self.finding_rows.clear()
+        self._selected_index = -1
+
+    def _select_row(self, index: int) -> None:
+        self._selected_index = index
+        for row in self.finding_rows:
+            row.set_selected(row.index == index)
+        self.copy_selected_button.setEnabled(
+            0 <= index < len(self.finding_rows)
+        )
+
+    def _on_row_selected(self, index: int) -> None:
+        self._select_row(index)
 
     def set_report(self, scan: Optional[ScanResult]) -> None:
         self._rows = []
+        self._clear_findings()
         if scan is None or scan.privacy_report is None:
             self.summary_label.setText("No scan loaded.")
             self.counts_label.setText("")
-            self.table.setModel(None)
-            self.table.setVisible(False)
+            self.count_badge.set_badge("0 detected", "NEUTRAL")
+            for level in self.counter_labels:
+                self._set_counter(level, 0)
+            self.findings_scroll.setVisible(False)
             self.copy_selected_button.setEnabled(False)
             self.copy_button.setEnabled(False)
             return
+
         report = scan.privacy_report
-        # This card is specifically the sensitive-data analysis.  Informational
-        # technical fields belong in the metadata table below, not here.
+        # This card is specifically the sensitive-data analysis. Informational
+        # technical fields belong in the metadata browser below, not here.
         self._rows = sorted(
             [item for item in report.items if item.is_sensitive],
             key=lambda i: (SEVERITY_ORDER.get(i.risk_level.value, 9), i.tag_name.casefold()),
         )
-        total = scan.total_embedded_tags
-        critical = report.critical_count
-        high = report.high_risk_count
-        medium = report.medium_risk_count
-        low = report.low_risk_count
-        detected_categories = len([c for c in scan.categories.values() if c.detected])
-        self.counts_label.setText(
-            f"Critical: {critical} · High: {high} · Medium: {medium} · Low: {low} · Categories detected: {detected_categories}"
+        embedded = scan.total_embedded_tags
+        assessed = len(report.items)
+        sensitive = len(self._rows)
+        not_sensitive = max(0, assessed - sensitive)
+
+        level = self._rows[0].risk_level.value if self._rows else "NEUTRAL"
+        self.count_badge.set_badge(f"{sensitive} detected", level)
+        self.summary_label.setText(
+            f"{sensitive} sensitive finding(s) detected in {assessed} assessed field(s). "
+            "Review Critical and High findings before sharing the image."
         )
+        self.counts_label.setText(
+            f"{embedded} embedded tags returned · {assessed} assessed for privacy · "
+            f"{not_sensitive} assessed field(s) not sensitive. Derived and empty values "
+            "are excluded from assessment."
+        )
+        for level_name in self.counter_labels:
+            self._set_counter(
+                level_name,
+                sum(1 for item in self._rows if item.risk_level.value == level_name),
+            )
+
         if not self._rows:
             self.summary_label.setText(
-                f"No sensitive metadata was detected by the backend analysis across {total} technical field(s). "
-                "Low and informational fields remain visible in the metadata table."
+                f"No sensitive metadata was detected by the backend analysis across "
+                f"{assessed} assessed field(s). Low and informational fields remain "
+                "visible in the metadata browser."
             )
-            self.table.setModel(None)
-            self.table.setVisible(False)
+            self.findings_scroll.setVisible(False)
             self.copy_selected_button.setEnabled(False)
             self.copy_button.setEnabled(False)
             return
-        self.summary_label.setText(
-            f"{report.sensitive_count} sensitive field(s) detected out of {total} metadata field(s). "
-            "Review Critical and High findings before sharing the image."
+
+        full_values = {
+            tag.key: (tag.display_value or "")
+            for tag in scan.image_metadata.values()
+        }
+        for index, item in enumerate(self._rows):
+            row = FindingRow(
+                index,
+                item,
+                full_value=full_values.get(item.tag_key, item.value_preview),
+            )
+            row.selected.connect(self._on_row_selected)
+            row.set_masked(self._masked)
+            self.findings_layout.addWidget(row)
+            self.finding_rows.append(row)
+        self.findings_layout.addStretch(1)
+        self.findings_scroll.setVisible(True)
+        self.findings_scroll.setMinimumHeight(
+            min(420, max(120, len(self._rows) * 66))
         )
         self.copy_button.setEnabled(True)
-
-        class _Model(QAbstractTableModel):
-            HEADERS = (
-                "Severity",
-                "Field",
-                "Category",
-                "Value",
-                "Why it matters",
-                "Recommended action",
-                "Cleaner",
-            )
-
-            def __init__(self, rows, parent=None):
-                super().__init__(parent)
-                self.rows = rows
-
-            def rowCount(self, parent=QModelIndex()):
-                return 0 if parent.isValid() else len(self.rows)
-
-            def columnCount(self, parent=QModelIndex()):
-                return 0 if parent.isValid() else len(self.HEADERS)
-
-            def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-                if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
-                    return self.HEADERS[section]
-                return None
-
-            def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-                if not index.isValid():
-                    return None
-                item = self.rows[index.row()]
-                col = index.column()
-                if role == Qt.ItemDataRole.DisplayRole:
-                    return [
-                        item.risk_level.value.title(),
-                        item.tag_name,
-                        category_label(item.category),
-                        item.value_preview,
-                        item.explanation,
-                        item.recommendation,
-                        "Yes" if item.category in config.METADATA_CATEGORIES else "Not targeted",
-                    ][col]
-                if role == Qt.ItemDataRole.ToolTipRole:
-                    if col == 3:
-                        return item.value_preview
-                    if col == 4:
-                        return item.explanation
-                    if col == 5:
-                        return item.recommendation
-                    if col == 6:
-                        if item.category in config.METADATA_CATEGORIES:
-                            return (
-                                f"The Cleaner's category selection includes “{category_label(item.category)}”, "
-                                "so this field can be targeted for removal."
-                            )
-                        return "No cleaning category targets this field; it may be structural."
-                if role == Qt.ItemDataRole.ForegroundRole and col == 0:
-                    return QColor(_risk_color(item.risk_level.value))
-                return None
-
-        model = _Model(self._rows, self.table)
-        self.table.setModel(model)
-        self.table.setVisible(True)
-        self.table.selectRow(0)
-        self.copy_selected_button.setEnabled(True)
-        header = self.table.horizontalHeader()
-        for i, mode in enumerate([
-            QHeaderView.ResizeMode.ResizeToContents,
-            QHeaderView.ResizeMode.ResizeToContents,
-            QHeaderView.ResizeMode.ResizeToContents,
-            QHeaderView.ResizeMode.Stretch,
-            QHeaderView.ResizeMode.Stretch,
-            QHeaderView.ResizeMode.Stretch,
-            QHeaderView.ResizeMode.ResizeToContents,
-        ]):
-            header.setSectionResizeMode(i, mode)
+        self._select_row(0)
 
     def set_navigate_cleaner(self, callback) -> None:
         self._navigate_cleaner = callback
         self.cleaner_button.setVisible(callback is not None)
+
+    def set_masked(self, masked: bool) -> None:
+        self._masked = bool(masked)
+        for row in self.finding_rows:
+            row.set_masked(self._masked)
 
     def _open_cleaner(self) -> None:
         if self._navigate_cleaner is not None:
             self._navigate_cleaner()
 
     def _copy_selected(self) -> None:
-        index = self.table.currentIndex()
-        if not index.isValid() or not (0 <= index.row() < len(self._rows)):
+        if not (0 <= self._selected_index < len(self.finding_rows)):
             return
-        QGuiApplication.clipboard().setText(self._rows[index.row()].value_preview)
+        QGuiApplication.clipboard().setText(
+            self.finding_rows[self._selected_index].displayed_value()
+        )
 
     def _copy(self) -> None:
         if not self._rows:
             return
         lines = ["Sensitive Data Findings"]
-        for item in self._rows:
+        for row in self.finding_rows:
+            item = row.item
             lines.append(
-                f"- [{item.risk_level.value}] {item.tag_name} ({category_label(item.category)}): {item.value_preview}"
+                f"- [{item.risk_level.value}] {item.tag_name} "
+                f"({category_label(item.category)}): {row.displayed_value()}"
             )
             lines.append(f"  Why: {item.explanation}")
             lines.append(f"  Action: {item.recommendation}")
@@ -454,18 +700,77 @@ class GPSCard(Card):
         self.confirmer = confirmer
         self._geo_runner: Optional[TaskRunner] = None
         self._geo_token = 0
-        self.body.setSpacing(10)
+        self.body.setSpacing(9)
+        self._details_open = False
+        self.has_data = False
+
         header = QHBoxLayout()
+        header.setSpacing(8)
         header.addWidget(label("LOCATION & GPS", "eyebrow"))
+        self.count_badge = Badge("GPS detected", "CRITICAL")
+        self.count_badge.setVisible(False)
+        header.addWidget(self.count_badge)
         header.addStretch(1)
-        self.copy_coords_button = themed_button("Copy coordinates", "reports", role="text", size=14, variant="ghost")
+        self.details_toggle = themed_button(
+            "View GPS Details", "chevron-right", role="text", size=14, variant="ghost"
+        )
+        self.details_toggle.clicked.connect(self._toggle_details)
+        self.details_toggle.setVisible(False)
+        header.addWidget(self.details_toggle)
+        self.body.addLayout(header)
+
+        self.status = label("No GPS data detected in this image.", "muted", wrap=True)
+        self.body.addWidget(self.status)
+
+        self.warning = label("", "warning", wrap=True)
+        self.warning.setVisible(False)
+        self.body.addWidget(self.warning)
+
+        self.summary_container = QWidget()
+        summary_layout = QGridLayout(self.summary_container)
+        summary_layout.setContentsMargins(0, 2, 0, 0)
+        summary_layout.setHorizontalSpacing(18)
+        summary_layout.setVerticalSpacing(4)
+        self._compact_layout = summary_layout
+        self.compact_rows: Dict[str, QLabel] = {}
+        self.summary_container.setVisible(False)
+        self.body.addWidget(self.summary_container)
+
+        self.details_container = QWidget()
+        details_layout = QVBoxLayout(self.details_container)
+        details_layout.setContentsMargins(0, 2, 0, 0)
+        details_layout.setSpacing(7)
+        self.grid = QGridLayout()
+        self.grid.setHorizontalSpacing(12)
+        self.grid.setVerticalSpacing(6)
+        details_layout.addLayout(self.grid)
+        self._rows: Dict[str, QLabel] = {}
+        self._gps = None
+
+        self.geo_status = label("", "faint", wrap=True)
+        self.geo_status.setVisible(False)
+        details_layout.addWidget(self.geo_status)
+        self.location_label = label("", "muted", wrap=True)
+        self.location_label.setVisible(False)
+        details_layout.addWidget(self.location_label)
+        self.precision_label = label("", "faint", wrap=True)
+        self.precision_label.setVisible(False)
+        details_layout.addWidget(self.precision_label)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.copy_coords_button = themed_button(
+            "Copy coordinates", "copy", role="text", size=14, variant="ghost"
+        )
         self.copy_coords_button.clicked.connect(self._copy_coords)
         self.copy_coords_button.setEnabled(False)
-        header.addWidget(self.copy_coords_button)
-        self.open_map_button = themed_button("Open in map", "open", role="text", size=14, variant="ghost")
+        actions.addWidget(self.copy_coords_button)
+        self.open_map_button = themed_button(
+            "Open in map", "open", role="text", size=14, variant="ghost"
+        )
         self.open_map_button.clicked.connect(self._open_map)
         self.open_map_button.setEnabled(False)
-        header.addWidget(self.open_map_button)
+        actions.addWidget(self.open_map_button)
         self.lookup_button = themed_button(
             "Look up location", "search", role="text", size=14, variant="ghost"
         )
@@ -474,32 +779,51 @@ class GPSCard(Card):
         )
         self.lookup_button.clicked.connect(self._lookup_location)
         self.lookup_button.setEnabled(False)
-        header.addWidget(self.lookup_button)
-        self.body.addLayout(header)
+        actions.addWidget(self.lookup_button)
+        actions.addStretch(1)
+        details_layout.addLayout(actions)
+        self.details_container.setVisible(False)
+        self.body.addWidget(self.details_container)
 
-        self.status = label("No GPS data detected in this image.", "muted", wrap=True)
-        self.body.addWidget(self.status)
+    # ------------------------------------------------------------------
+    def _set_compact_row(self, row: int, key: str, value: str) -> None:
+        if key not in self.compact_rows:
+            key_label = label(key, "muted")
+            value_label = label(value, "mono", wrap=True)
+            value_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            self._compact_layout.addWidget(key_label, row, 0)
+            self._compact_layout.addWidget(value_label, row, 1)
+            self.compact_rows[key] = value_label
+        else:
+            self.compact_rows[key].setText(value)
 
-        self.grid = QGridLayout()
-        self.grid.setHorizontalSpacing(12)
-        self.grid.setVerticalSpacing(6)
-        self.body.addLayout(self.grid)
-        self._rows: Dict[str, QLabel] = {}
-        self._gps = None
+    def _clear_compact(self) -> None:
+        while self._compact_layout.count():
+            item = self._compact_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self.compact_rows.clear()
+        self.summary_container.setVisible(False)
 
-        self.warning = label("", "warning", wrap=True)
-        self.warning.setVisible(False)
-        self.body.addWidget(self.warning)
+    def _set_details_open(self, open_state: bool) -> None:
+        self._details_open = bool(open_state)
+        self.details_container.setVisible(self._details_open)
+        set_themed_icon(
+            self.details_toggle,
+            "chevron-down" if self._details_open else "chevron-right",
+            "muted",
+            14,
+        )
+        self.details_toggle.setText(
+            "Hide GPS Details" if self._details_open else "View GPS Details"
+        )
 
-        self.geo_status = label("", "faint", wrap=True)
-        self.geo_status.setVisible(False)
-        self.body.addWidget(self.geo_status)
-        self.location_label = label("", "muted", wrap=True)
-        self.location_label.setVisible(False)
-        self.body.addWidget(self.location_label)
-        self.precision_label = label("", "faint", wrap=True)
-        self.precision_label.setVisible(False)
-        self.body.addWidget(self.precision_label)
+    def _toggle_details(self) -> None:
+        self._set_details_open(not self._details_open)
 
     def _set_row(self, row: int, key: str, value: str) -> None:
         if key not in self._rows:
@@ -603,6 +927,8 @@ class GPSCard(Card):
             detail += f" · Provider label: {result.display_name}"
         self.precision_label.setText(f"{detail}. {result.precision_detail}")
         self.precision_label.setVisible(True)
+        # Make the resolved location visible without another click.
+        self._set_details_open(True)
 
     def _on_geocode_failed(self, message: str, token: Optional[int] = None) -> None:
         if token is not None and token != self._geo_token:
@@ -617,12 +943,17 @@ class GPSCard(Card):
     def set_scan(self, scan: Optional[ScanResult]) -> None:
         self._geo_token += 1
         self.clear_rows()
+        self._clear_compact()
         self._gps = None
+        self.has_data = False
         self._clear_geocode_result()
         self.copy_coords_button.setEnabled(False)
         self.open_map_button.setEnabled(False)
         self.lookup_button.setEnabled(False)
         self.warning.setVisible(False)
+        self.count_badge.setVisible(False)
+        self.details_toggle.setVisible(False)
+        self._set_details_open(False)
         if scan is None:
             self.status.setText("No scan loaded.")
             return
@@ -632,14 +963,29 @@ class GPSCard(Card):
         if not gps_tags and gps is None:
             self.status.setText("No GPS data detected in this image.")
             return
+        self.has_data = True
 
         if gps is not None:
             self._gps = gps
-            self.status.setText("GPS metadata detected. Precise location is Critical privacy-sensitive data.")
+            self.status.setText(
+                "GPS metadata detected. Precise location is Critical privacy-sensitive data."
+            )
             self.warning.setText(
                 "Precise coordinates can reveal private locations such as homes, workplaces, schools, or routines. Remove GPS metadata before sharing if location privacy matters."
             )
             self.warning.setVisible(True)
+            self.count_badge.set_badge("GPS detected", "CRITICAL")
+            self.count_badge.setVisible(True)
+            self._set_compact_row(0, "Latitude", f"{gps.latitude:.6f}")
+            self._set_compact_row(1, "Longitude", f"{gps.longitude:.6f}")
+            compact_row = 2
+            if gps.altitude or getattr(gps, "altitude_raw", ""):
+                self._set_compact_row(
+                    compact_row, "Altitude", str(gps.altitude or gps.altitude_raw)
+                )
+            self.summary_container.setVisible(True)
+            self.details_toggle.setVisible(True)
+
             row = 0
             self._set_row(row, "Latitude (decimal)", f"{gps.latitude:.6f}"); row += 1
             self._set_row(row, "Longitude (decimal)", f"{gps.longitude:.6f}"); row += 1
@@ -667,8 +1013,11 @@ class GPSCard(Card):
             self.refresh_geocoding_availability()
         else:
             self.status.setText(
-                "GPS-related tags were detected, but no readable latitude/longitude pair could be decoded. Raw values are shown below when available."
+                "GPS-related tags were detected, but no readable latitude/longitude pair could be decoded. Expand the details to inspect the raw values."
             )
+            self.count_badge.set_badge("GPS tags", "CRITICAL")
+            self.count_badge.setVisible(True)
+            self.details_toggle.setVisible(True)
             row = 0
             for tag in sorted(gps_tags, key=lambda t: t.name.casefold())[:20]:
                 self._set_row(row, tag.name, tag.display_value or "(empty)")
@@ -788,6 +1137,7 @@ CATEGORY_SHORT = {
     "identifiers": "Document identifiers",
     "thumbnail": "Embedded previews",
     "makernotes": "Manufacturer MakerNotes",
+    "informational": "File, format & technical fields",
 }
 
 CATEGORY_ICONS = {
@@ -874,25 +1224,50 @@ class CategoryRail(QWidget):
         clear_layout(self._layout)
         self._items.clear()
 
-    def populate(self, scan: ScanResult) -> None:
+    def populate(
+        self,
+        scan: ScanResult,
+        counts: Dict[str, int] | None = None,
+    ) -> None:
         self.clear()
-        self._add(
-            "all",
-            "All categories",
-            "Every detected metadata field",
-            scan.total_embedded_tags,
-            "filter",
-        )
-        for key, summary in scan.categories.items():
-            if not summary.detected:
-                continue
+        if counts is not None:
+            # Category counts describe the same sections the browser renders,
+            # so the sidebar total equals the sum of its categories.
             self._add(
-                key,
-                category_label(key),
-                CATEGORY_SHORT.get(key, ""),
-                len(summary.tags),
-                CATEGORY_ICONS.get(key, "file"),
+                "all",
+                "All categories",
+                "Every field in the metadata browser",
+                sum(counts.values()),
+                "filter",
             )
+            order = [key for key in scan.categories if counts.get(key)]
+            order += sorted(key for key in counts if key not in order)
+            for key in order:
+                self._add(
+                    key,
+                    category_label(key),
+                    CATEGORY_SHORT.get(key, ""),
+                    counts[key],
+                    CATEGORY_ICONS.get(key, "file"),
+                )
+        else:
+            self._add(
+                "all",
+                "All categories",
+                "Every embedded metadata tag",
+                scan.total_embedded_tags,
+                "filter",
+            )
+            for key, summary in scan.categories.items():
+                if not summary.detected:
+                    continue
+                self._add(
+                    key,
+                    category_label(key),
+                    CATEGORY_SHORT.get(key, ""),
+                    len(summary.tags),
+                    CATEGORY_ICONS.get(key, "file"),
+                )
         self._layout.addStretch(1)
         self.select("all")
         self.category_changed.emit("all")
@@ -1314,27 +1689,31 @@ class MetadataPanel(QWidget):
         right.setSpacing(12)
 
         controls_card = Card()
-        controls = QHBoxLayout()
-        controls.setSpacing(8)
+        controls_card.body.setSpacing(8)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search metadata name or value…")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._on_search)
-        controls.addWidget(self.search, 1)
+        controls_card.add(self.search)
+
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(8)
+        filter_row.addWidget(label("Severity", "faint"))
         self.severity_filter = QComboBox()
         self.severity_filter.addItem("All severities", "all")
         self.severity_filter.addItem("Sensitive only", "SENSITIVE")
         for level in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"):
             self.severity_filter.addItem(level.title(), level)
         self.severity_filter.currentIndexChanged.connect(self._on_severity)
-        controls.addWidget(self.severity_filter)
+        filter_row.addWidget(self.severity_filter)
         self.sensitive_only = QCheckBox("Sensitive only")
         self.sensitive_only.toggled.connect(self._on_sensitive_only)
-        controls.addWidget(self.sensitive_only)
+        filter_row.addWidget(self.sensitive_only)
         self.mask_sensitive = QCheckBox("Mask values")
         self.mask_sensitive.toggled.connect(self._on_mask)
-        controls.addWidget(self.mask_sensitive)
-        controls_card.add_layout(controls)
+        filter_row.addWidget(self.mask_sensitive)
+        filter_row.addStretch(1)
+        controls_card.add_layout(filter_row)
 
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
@@ -1344,19 +1723,19 @@ class MetadataPanel(QWidget):
         self.copy_all_button.clicked.connect(self._copy_all)
         action_row.addWidget(self.copy_all_button)
         self.expand_all_button = themed_button(
-            "Expand all", "arrow-right", role="text", size=14, variant="ghost"
+            "Expand all", "chevron-down", role="text", size=14, variant="ghost"
         )
         self.expand_all_button.clicked.connect(self.expand_all)
         action_row.addWidget(self.expand_all_button)
         self.collapse_all_button = themed_button(
-            "Collapse all", "arrow-right", role="text", size=14, variant="ghost"
+            "Collapse all", "chevron-right", role="text", size=14, variant="ghost"
         )
         self.collapse_all_button.clicked.connect(self.collapse_all)
         action_row.addWidget(self.collapse_all_button)
         action_row.addStretch(1)
-        self.count_label = label("No tags loaded.", "faint")
-        action_row.addWidget(self.count_label)
         controls_card.add_layout(action_row)
+        self.count_label = label("No tags loaded.", "faint", wrap=True)
+        controls_card.add(self.count_label)
         right.addWidget(controls_card)
 
         self.sections_container = QWidget()
@@ -1424,14 +1803,20 @@ class MetadataPanel(QWidget):
         self.sensitive_card.set_report(scan)
         self.sensitive_card.setVisible(True)
         self.gps_card.set_scan(scan)
-        self.gps_card.setVisible(True)
+        self.gps_card.setVisible(self.gps_card.has_data)
 
         rows = self._build_rows(scan)
         self.model.set_rows(rows)
         self._rebuild_sections(scan, rows)
         self._reset_filters()
         self._apply_masks()
-        self.category_list.populate(scan)
+        category_counts: Dict[str, int] = {}
+        for card in self._section_cards:
+            for prop in card.section.properties:
+                category_counts[prop.category] = (
+                    category_counts.get(prop.category, 0) + 1
+                )
+        self.category_list.populate(scan, category_counts)
         self._apply_filters()
         self.set_technical_visible(True)
 
@@ -1467,6 +1852,7 @@ class MetadataPanel(QWidget):
     def _apply_masks(self) -> None:
         masked = self.mask_sensitive.isChecked()
         self.model.set_mask_sensitive(masked)
+        self.sensitive_card.set_masked(masked)
         for card in self._section_cards:
             card.set_masked(masked)
 
@@ -1518,6 +1904,7 @@ class MetadataPanel(QWidget):
 
     def _on_mask(self, enabled: bool) -> None:
         self.model.set_mask_sensitive(enabled)
+        self.sensitive_card.set_masked(enabled)
         for card in self._section_cards:
             card.set_masked(enabled)
 
@@ -1547,10 +1934,16 @@ class MetadataPanel(QWidget):
         for card in self._section_cards:
             visible += card.apply_filter(matches)
             total += card.total_count
-        if visible != total:
-            self.count_label.setText(f"{visible} of {total} fields")
-        else:
-            self.count_label.setText(f"{total} field" if total == 1 else f"{total} fields")
+        raw_tags = self._scan.total_embedded_tags if self._scan is not None else 0
+        report = self._scan.privacy_report if self._scan is not None else None
+        assessed = len(report.items) if report is not None else 0
+        sensitive = report.sensitive_count if report is not None else 0
+        shown = f"{visible} of {total} fields" if visible != total else (
+            f"{total} field" if total == 1 else f"{total} fields"
+        )
+        self.count_label.setText(
+            f"{shown} · {raw_tags} raw tag(s) · {assessed} assessed · {sensitive} sensitive"
+        )
         if visible == 0:
             if self._scan is None:
                 message = "No scan loaded."

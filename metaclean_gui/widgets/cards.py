@@ -298,6 +298,53 @@ class EmptyState(Card):
         set_themed_icon(self.glyph, name, "primary", 28 if self._compact else 38)
 
 
+def _short_risk_explanation(report) -> str:
+    """One plain-language sentence derived from real report flags."""
+
+    if report.gps_detected:
+        return "This image can reveal the precise location where it was captured."
+    if report.personal_information_detected:
+        return "This image contains information that can identify its author or owner."
+    if report.device_identifiers_detected:
+        return "This image contains device identifiers that can link it to a specific camera."
+    if report.timestamps_detected:
+        return "This image contains capture times that can reveal activity patterns."
+    if report.thumbnails_detected:
+        return "This image contains an embedded preview that may retain removed content."
+    if report.overall_risk.value in ("CRITICAL", "HIGH", "MEDIUM"):
+        return "This image contains metadata that may expose private details."
+    return "No significant privacy exposure was detected in the assessed metadata."
+
+
+def _main_concerns(report) -> list[str]:
+    """Concise, factual concerns for the compact summary."""
+
+    concerns: list[str] = []
+    if report.gps_detected:
+        concerns.append("Precise GPS location detected.")
+    if report.personal_information_detected:
+        concerns.append("Author, owner, or contact information detected.")
+    if report.device_identifiers_detected:
+        concerns.append("Camera or device identifiers detected.")
+    if report.timestamps_detected:
+        concerns.append("Capture timestamps detected.")
+    if report.thumbnails_detected:
+        concerns.append("Embedded thumbnail detected.")
+
+    sensitive_categories = {
+        item.category for item in report.items if item.is_sensitive
+    }
+    for category, text in (
+        ("identifiers", "Unique document identifiers detected."),
+        ("comments", "Free-text comments or descriptions detected."),
+        ("copyright", "Copyright or rights information detected."),
+        ("software", "Software or editing environment detected."),
+    ):
+        if category in sensitive_categories and text not in concerns:
+            concerns.append(text)
+    return concerns[:5]
+
+
 class RiskSummaryCard(Card):
     """Compact display of the backend's real risk score and level."""
 
@@ -356,6 +403,165 @@ class RiskSummaryCard(Card):
             self.detail.setVisible(True)
         else:
             self.detail.setVisible(False)
+
+
+class ScannerRiskSummaryCard(Card):
+    """Scanner-specific compact risk summary with score details."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent, accent=True)
+        self.body.setContentsMargins(20, 16, 20, 16)
+        self.body.setSpacing(9)
+
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        text_column = QVBoxLayout()
+        text_column.setContentsMargins(0, 0, 0, 0)
+        text_column.setSpacing(5)
+        text_column.addWidget(label("PRIVACY RISK", "eyebrow"))
+        self.badge = Badge("—", "NEUTRAL")
+        text_column.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignLeft)
+        top.addLayout(text_column, 1)
+        score_row = QHBoxLayout()
+        score_row.setSpacing(2)
+        score_row.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
+        self.score_label = label("—", "riskScore")
+        self.score_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        score_row.addWidget(self.score_label)
+        suffix = label("/ 100", "scoreSuffix")
+        suffix.setAlignment(Qt.AlignmentFlag.AlignBottom)
+        score_row.addWidget(suffix)
+        top.addLayout(score_row)
+        self.body.addLayout(top)
+
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setValue(0)
+        self.bar.setTextVisible(False)
+        self.body.addWidget(self.bar)
+
+        self.narrative = label("No scan has been run yet.", "muted", wrap=True)
+        self.body.addWidget(self.narrative)
+
+        self.concerns_title = label("Main concerns", "riskConcernTitle")
+        self.concerns_title.setVisible(False)
+        self.body.addWidget(self.concerns_title)
+        self.concerns_container = QWidget()
+        self.concerns_layout = QVBoxLayout(self.concerns_container)
+        self.concerns_layout.setContentsMargins(0, 0, 0, 0)
+        self.concerns_layout.setSpacing(2)
+        self.body.addWidget(self.concerns_container)
+
+        self.details_toggle = themed_button(
+            "How is this score calculated?",
+            "chevron-right",
+            role="muted",
+            size=14,
+            variant="ghost",
+        )
+        self.details_toggle.clicked.connect(self._toggle_details)
+        self.body.addWidget(self.details_toggle, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.details_container = QWidget()
+        details_layout = QVBoxLayout(self.details_container)
+        details_layout.setContentsMargins(0, 2, 0, 0)
+        details_layout.setSpacing(5)
+        self.detail = label("", "faint", wrap=True)
+        details_layout.addWidget(self.detail)
+        self.components_container = QWidget()
+        self.components_layout = QVBoxLayout(self.components_container)
+        self.components_layout.setContentsMargins(0, 0, 0, 0)
+        self.components_layout.setSpacing(2)
+        details_layout.addWidget(self.components_container)
+        self.cap_label = label("", "faint", wrap=True)
+        details_layout.addWidget(self.cap_label)
+        details_layout.addWidget(
+            label(
+                "The score is an explanatory heuristic, not a probability or a "
+                "scientifically validated security metric.",
+                "faint",
+                wrap=True,
+            )
+        )
+        self.details_container.setVisible(False)
+        self.body.addWidget(self.details_container)
+        self._details_open = False
+
+    # ------------------------------------------------------------------
+    def _toggle_details(self) -> None:
+        self._details_open = not self._details_open
+        self.details_container.setVisible(self._details_open)
+        set_themed_icon(
+            self.details_toggle,
+            "chevron-down" if self._details_open else "chevron-right",
+            "muted",
+            14,
+        )
+
+    def _clear_concerns(self) -> None:
+        while self.concerns_layout.count():
+            item = self.concerns_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def _clear_components(self) -> None:
+        while self.components_layout.count():
+            item = self.components_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def set_report(self, report) -> None:
+        self._clear_concerns()
+        self._clear_components()
+        self.cap_label.setText("")
+        if report is None:
+            self.badge.set_badge("—", "NEUTRAL")
+            self.score_label.setText("—")
+            self.bar.setValue(0)
+            self.narrative.setText("No privacy report was produced.")
+            self.concerns_title.setVisible(False)
+            self.details_toggle.setVisible(False)
+            self.details_container.setVisible(False)
+            self._details_open = False
+            return
+        level = report.overall_risk.value
+        self.badge.set_badge(level, level)
+        self.score_label.setText(str(report.risk_score))
+        self.bar.setValue(int(report.risk_score))
+        self.narrative.setText(_short_risk_explanation(report))
+
+        concerns = _main_concerns(report)
+        for concern in concerns:
+            self.concerns_layout.addWidget(label(f"• {concern}", "riskConcern", wrap=True))
+        self.concerns_title.setVisible(bool(concerns))
+
+        self.detail.setText(report.score_explanation or "")
+        for comp in report.score_components:
+            if not comp.count:
+                continue
+            self.components_layout.addWidget(
+                label(
+                    f"{comp.level}: {comp.count} × {comp.weight_per_tag} = "
+                    f"{comp.raw_contribution} (capped at {comp.capped_contribution})",
+                    "riskComponent",
+                    wrap=True,
+                )
+            )
+        self.cap_label.setText(
+            f"Final score = min(100, total) = {report.risk_score}."
+        )
+        self.details_toggle.setVisible(bool(report.score_explanation or report.score_components))
+        self.details_container.setVisible(self._details_open)
+        set_themed_icon(
+            self.details_toggle,
+            "chevron-down" if self._details_open else "chevron-right",
+            "muted",
+            14,
+        )
 
 
 class KeyValueGrid(Card):

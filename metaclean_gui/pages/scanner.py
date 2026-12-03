@@ -29,7 +29,7 @@ from metaclean_gui.widgets.cards import (
     Card,
     EmptyState,
     KeyValueGrid,
-    RiskSummaryCard,
+    ScannerRiskSummaryCard,
     SectionHeader,
     top_aligned,
 )
@@ -175,38 +175,41 @@ class ScannerPage(BasePage):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
 
-        top = QHBoxLayout()
-        top.setSpacing(14)
-        self.risk_card = RiskSummaryCard()
-        top.addWidget(self.risk_card, 1)
+        self.risk_card = ScannerRiskSummaryCard()
+        layout.addWidget(self.risk_card)
 
-        file_col = QVBoxLayout()
-        file_col.setSpacing(14)
+        self.metadata_panel = MetadataPanel(settings=self.settings)
+        layout.addWidget(self.metadata_panel, 1)
+
+        bottom = QHBoxLayout()
+        bottom.setSpacing(14)
+        self.file_card = KeyValueGrid("FILE OVERVIEW")
+        for key in (
+            "Filename",
+            "Format",
+            "Dimensions",
+            "File size",
+            "Backend",
+            "Scan mode",
+            "Embedded tags (raw)",
+        ):
+            self.file_card.add_row(key)
+        bottom.addWidget(self.file_card, 1)
+
         self.preview_card = Card()
         self.preview_card.body.setSpacing(8)
         self.preview_card.body.addWidget(label("IMAGE PREVIEW", "eyebrow"))
         self.preview_label = QLabel("No image selected")
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setMinimumHeight(160)
-        self.preview_label.setMaximumHeight(220)
+        self.preview_label.setMinimumHeight(150)
+        self.preview_label.setMaximumHeight(210)
         self.preview_label.setStyleSheet("color: palette(mid);")
         self.preview_label.setScaledContents(False)
         self.preview_card.body.addWidget(self.preview_label)
-        self.preview_card.setMinimumWidth(300)
-        self.preview_card.setMaximumWidth(420)
-        file_col.addWidget(self.preview_card)
-
-        self.file_card = KeyValueGrid("FILE OVERVIEW")
-        for key in ("Filename", "Format", "Dimensions", "File size", "Backend", "Scan mode", "Embedded tags"):
-            self.file_card.add_row(key)
-        self.file_card.setMinimumWidth(300)
-        self.file_card.setMaximumWidth(420)
-        file_col.addWidget(self.file_card)
-        top.addLayout(file_col, 0)
-        layout.addLayout(top)
-
-        self.metadata_panel = MetadataPanel(settings=self.settings)
-        layout.addWidget(self.metadata_panel, 1)
+        self.preview_card.setMinimumWidth(280)
+        self.preview_card.setMaximumWidth(380)
+        bottom.addWidget(self.preview_card, 0)
+        layout.addLayout(bottom)
 
         self.analysis_card = Card()
         self.analysis_card.body.addWidget(label("CONTAINER ANALYSIS", "eyebrow"))
@@ -257,7 +260,15 @@ class ScannerPage(BasePage):
         self.metadata_panel.set_scan(None)
         self.analysis_card.setVisible(False)
         self._set_preview(None)
-        for key in ("Filename", "Format", "Dimensions", "File size", "Backend", "Scan mode", "Embedded tags"):
+        for key in (
+            "Filename",
+            "Format",
+            "Dimensions",
+            "File size",
+            "Backend",
+            "Scan mode",
+            "Embedded tags (raw)",
+        ):
             self.file_card.set_value(key, "—")
         if reason:
             self.banner.show_message("info", "Previous scan results cleared", reason)
@@ -542,7 +553,7 @@ class ScannerPage(BasePage):
             f"{result.scanner_backend} {result.backend_version or ''}".strip(),
         )
         self.file_card.set_value("Scan mode", result.mode)
-        self.file_card.set_value("Embedded tags", str(result.total_embedded_tags))
+        self.file_card.set_value("Embedded tags (raw)", str(result.total_embedded_tags))
         self.metadata_panel.set_scan(result if validation.is_valid else None)
         try:
             self.metadata_panel.sensitive_card.set_navigate_cleaner(
@@ -678,5 +689,11 @@ class ScannerPage(BasePage):
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
+        # Keep the results readable near the window's minimum width by trimming
+        # the page gutter instead of letting the content clip.
+        side = 22 if self.width() < 920 else 40
+        margins = self.content.contentsMargins()
+        if margins.left() != side:
+            self.set_content_margins(side, 8, side, 28)
         if self._preview_path:
             self._set_preview(self._preview_path)

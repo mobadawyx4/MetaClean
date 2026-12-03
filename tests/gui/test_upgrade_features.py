@@ -146,14 +146,17 @@ def test_sensitive_card_lists_only_sensitive_fields(window, qapp, jpeg_with_gps_
     card = page.metadata_panel.sensitive_card
     assert card._rows, "expected sensitive findings"
     assert all(item.is_sensitive for item in card._rows)
-    assert card.table.isVisible() is True
+    assert card.finding_rows, "expected one row per sensitive finding"
+    assert card.findings_scroll.isVisible() is True
     assert card.copy_button.isEnabled() is True
     assert card.copy_selected_button.isEnabled() is True
-    model = card.table.model()
-    assert model.data(model.index(0, 6)) == "Yes"
-    card.table.selectRow(0)
+    assert card.cleaner_button.isVisible() is True
+    first = card.finding_rows[0]
+    first.copy_value_button.click()
+    assert QApplication.clipboard().text() == first.full_value
+    card._select_row(0)
     card._copy_selected()
-    assert QApplication.clipboard().text() == card._rows[0].value_preview
+    assert QApplication.clipboard().text() == first.displayed_value()
 
 
 def test_sensitive_card_clean_image_has_no_empty_table(window, qapp, clean_jpeg: Path) -> None:
@@ -164,8 +167,9 @@ def test_sensitive_card_clean_image_has_no_empty_table(window, qapp, clean_jpeg:
     process_events(qapp)
     card = page.metadata_panel.sensitive_card
     assert card._rows == []
+    assert card.finding_rows == []
     assert "No sensitive metadata" in card.summary_label.text()
-    assert card.table.isVisible() is False
+    assert card.findings_scroll.isVisible() is False
     assert card.copy_button.isEnabled() is False
 
 

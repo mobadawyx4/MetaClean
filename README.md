@@ -76,7 +76,7 @@ MetaClean is a cybersecurity graduation project focused on the metadata that cam
 - **Before/after comparison:** removed, remaining, changed, and newly introduced tags, plus risk-score delta.
 - **Professional CLI:** deep/privacy/full modes, `info`, `--verbose`, `--quiet`, `--no-color`, `--format`, redaction controls, and stable exit codes.
 - **Batch safety:** scan-only mode, SHA-256 duplicate skipping, symlink refusal by default, output-directory exclusion, and per-file isolation.
-- **Redesigned desktop GUI:** grouped navigation, dark/light themes, aligned metadata rows, collapsible sections, copy actions, search and filters, GPS consent flow, and report previews.
+- **Redesigned desktop GUI:** grouped navigation, dark/light themes, aligned metadata rows, collapsible sections, a compact risk summary with score details, expandable sensitive findings, copy actions, search and filters, GPS consent flow, and report previews.
 
 ## 4. Key Features
 
@@ -88,7 +88,7 @@ MetaClean is a cybersecurity graduation project focused on the metadata that cam
 - Organized, collapsible metadata sections: File Information, Camera Information, Date & Time, Author & Personal Information, and Other Metadata.
 - Search by metadata name or value, category filtering, severity filtering, and sensitive-only filtering.
 - GPS information with decimal coordinates, raw values, copy coordinates, map opening, and optional reverse geocoding.
-- **Sensitive Data Analysis** with severity, explanation, recommended action, and cleaning-category targeting.
+- **Sensitive Data Analysis** with expandable finding rows, severity counters, explanation, recommended action, and cleaning-category targeting.
 - Copy an individual value, a whole section, or all visible metadata.
 - Full-value viewing for long fields and **Mask values** for screen sharing.
 - Privacy Cleaner with every backend cleaning profile and custom category selection.
@@ -111,21 +111,39 @@ MetaClean is a cybersecurity graduation project focused on the metadata that cam
 
 ## 5. Screenshots
 
-All screenshots below are from the running desktop application, not mockups or generated illustrations.
+All screenshots below are captured from the running desktop application, not mockups or generated illustrations. The sample image uses fictional camera and author values.
 
-### Organized metadata sections
+### Scanner results at a glance
 
-The Scanner groups real metadata into aligned, collapsible sections with per-row copy actions, search, filtering, and a category rail.
+The redesigned Scanner leads with a compact Privacy Risk summary, then expandable Sensitive Data findings, GPS details only when coordinates exist, and the full metadata browser.
 
-![MetaClean Scanner with organized metadata sections](docs/images/gui-scanner-metadata-sections.png)
-
-### Dark and light themes
-
-| Dark theme — Scanner | Light theme — Dashboard |
+| Dark theme — compact results | Light theme — compact results |
 | --- | --- |
-| ![MetaClean Scanner in dark theme](docs/images/gui-dark-scanner.png) | ![MetaClean dashboard in light theme](docs/images/gui-light-dashboard.png) |
-| **Light theme — Privacy Cleaner** | **Light theme — metadata sections** |
-| ![MetaClean Privacy Cleaner in light theme](docs/images/gui-light-cleaner.png) | ![MetaClean metadata sections in light theme](docs/images/gui-light-scanner-sections.png) |
+| ![MetaClean Scanner compact results in dark theme](docs/images/scanner-redesign-dark-compact.png) | ![MetaClean Scanner compact results in light theme](docs/images/scanner-redesign-light-compact.png) |
+
+### Score details and sensitive findings
+
+The risk card exposes the real scoring formula, component contributions and caps on demand. Sensitive findings show severity, field, category and a value preview; expanding a row reveals the full masked-aware value, why it matters, the recommended action and copy/view controls.
+
+![Expanded sensitive finding with score details](docs/images/scanner-redesign-finding-expanded.png)
+
+### GPS and metadata browsing
+
+GPS stays compact until expanded, and coordinates are shown only when the image actually contains them. The metadata browser provides category navigation, search, severity and sensitive-only filters, masking, and per-value, per-section and full copies.
+
+| GPS collapsed | GPS expanded |
+| --- | --- |
+| ![Scanner GPS collapsed](docs/images/scanner-redesign-gps-collapsed.png) | ![Scanner GPS expanded](docs/images/scanner-redesign-gps-expanded.png) |
+| **Metadata browser** | **File overview and preview** |
+| ![Scanner metadata browser](docs/images/scanner-redesign-metadata-browser.png) | ![Scanner file overview and image preview](docs/images/scanner-redesign-file-preview.png) |
+
+### Reports
+
+Reports keeps its original summary card and redacted preview/export workflow.
+
+| Dark theme | Light theme |
+| --- | --- |
+| ![Reports preview with the original risk summary card](docs/images/reports-original-design-final.png) | ![Reports preview in light theme](docs/images/reports-original-design-light-final.png) |
 
 ## 6. GUI and CLI Installation
 
