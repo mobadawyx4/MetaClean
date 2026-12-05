@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from modules.report_redaction import ReportRedactor
+from modules.safe_display import sanitize_text
 
 from metaclean_gui import icons, theme
 
@@ -73,8 +74,7 @@ def safe_error_text(exc: BaseException | str, limit: int = 1400) -> str:
     except Exception:
         pass
     text = " ".join(text.split())
-    if len(text) > limit:
-        text = text[: limit - 1] + "…"
+    text = sanitize_text(text, limit=limit, preserve_newlines=False)
     return text
 
 
@@ -87,9 +87,10 @@ def scrub_paths(text: str | None) -> str:
     if not text:
         return ""
     try:
-        return ReportRedactor().scrub_text(str(text))
+        scrubbed = ReportRedactor().scrub_text(str(text))
     except Exception:
-        return str(text)
+        scrubbed = str(text)
+    return sanitize_text(scrubbed, preserve_newlines=True)
 
 
 def human_list(values: Iterable[str], empty: str = "—") -> str:

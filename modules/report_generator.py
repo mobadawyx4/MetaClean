@@ -27,6 +27,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import config
 from modules.comparison import comparison_to_dict
+from modules.container_inventory import summarize as summarize_inventory
 from modules.file_analyzer import FileAnalysis, FindingKind
 from modules.image_validator import (
     ImageValidationError,
@@ -197,6 +198,7 @@ def build_file_report_dict(
     if scan.privacy_report:
         pr = scan.privacy_report
         privacy_info = {
+            "ruleset_version": pr.ruleset_version,
             "overall_risk": pr.overall_risk.value,
             "risk_score": pr.risk_score,
             "summary_narrative": pr.summary_narrative,
@@ -269,6 +271,22 @@ def build_file_report_dict(
         verification_info = {
             "status": verification.status.value,
             "outcome": verification.outcome.value,
+            "verification_state": verification.verification_state.value,
+            "state_reason": verification.state_reason,
+            "residual_reasons": list(verification.residual_reasons),
+            "informational_notes": list(getattr(verification, "informational_notes", [])),
+            "container_inventory": (
+                summarize_inventory(verification.container_inventory)
+                if verification.container_inventory is not None else None
+            ),
+            "container_coverage": (
+                verification.container_inventory.coverage()
+                if verification.container_inventory is not None else None
+            ),
+            "pixel_integrity": (
+                verification.pixel_comparison.to_dict()
+                if verification.pixel_comparison is not None else None
+            ),
             "outcome_reason": verification.outcome_reason,
             "summary": verification.summary_message,
             "profile": verification.profile,
@@ -721,9 +739,12 @@ def _risk_badge(level: str) -> str:
 def _outcome_badge(outcome: str) -> str:
     mapping = {
         "VERIFIED CLEAN": "b-clean",
+        "CLEAN": "b-clean",
         "PARTIALLY CLEANED": "b-warn",
+        "RESIDUAL RISK": "b-warn",
         "SENSITIVE DATA REMAINS": "b-fail",
         "VERIFICATION FAILED": "b-fail",
+        "UNVERIFIED": "b-fail",
     }
     return _badge(outcome, mapping.get(outcome, "b-info"))
 
@@ -882,12 +903,14 @@ def build_html_report(data: Dict[str, Any]) -> str:
 
     verification_html = ""
     if verification:
+        state = verification.get("verification_state") or ""
         verification_html = (
             "<h2>Verification</h2>"
-            f"<p>{_outcome_badge(str(verification.get('outcome', '')))} "
-            f"<span class='muted'>(legacy status: {esc(verification.get('status'))})</span></p>"
+            f"<p>{_outcome_badge(str(state))} "
+            f"<span class='muted'>(legacy outcome: {esc(verification.get('outcome'))}; "
+            f"legacy status: {esc(verification.get('status'))})</span></p>"
             f"<p>{esc(verification.get('summary'))}</p>"
-            f"<p class='small muted'>{esc(verification.get('outcome_reason'))}</p>"
+            f"<p class='small muted'>{esc(verification.get('state_reason') or verification.get('outcome_reason'))}</p>"
         )
 
     warnings_html = ""

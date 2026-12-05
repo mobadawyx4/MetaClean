@@ -5,7 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from modules.metadata_verifier import VerificationOutcome
-from metaclean_gui.labels import outcome_is_verified_clean
+from metaclean_gui.labels import (
+    outcome_badge_level,
+    outcome_headline,
+    outcome_is_verified_clean,
+)
 
 from .helpers import process_events, wait_until_idle
 
@@ -44,6 +48,27 @@ def test_outcome_helper_rejects_every_non_clean_outcome() -> None:
     assert outcome_is_verified_clean(VerificationOutcome.PARTIALLY_CLEANED) is False
     assert outcome_is_verified_clean(VerificationOutcome.SENSITIVE_DATA_REMAINS) is False
     assert outcome_is_verified_clean(VerificationOutcome.VERIFICATION_FAILED) is False
+
+
+def test_non_clean_outcomes_never_use_the_green_clean_presentation() -> None:
+    assert outcome_headline(VerificationOutcome.VERIFIED_CLEAN) == "VERIFIED CLEAN"
+    assert outcome_badge_level(VerificationOutcome.VERIFIED_CLEAN) == "CLEAN"
+
+    for outcome in (
+        VerificationOutcome.PARTIALLY_CLEANED,
+        VerificationOutcome.SENSITIVE_DATA_REMAINS,
+        VerificationOutcome.VERIFICATION_FAILED,
+    ):
+        assert not outcome_is_verified_clean(outcome)
+        assert outcome_headline(outcome).startswith("NOT VERIFIED CLEAN")
+        assert outcome_badge_level(outcome) != "CLEAN"
+
+
+def test_partially_cleaned_headline_names_the_state() -> None:
+    assert (
+        outcome_headline(VerificationOutcome.PARTIALLY_CLEANED)
+        == "NOT VERIFIED CLEAN — partially cleaned"
+    )
 
 
 def test_verification_results_are_invalidated_when_options_change(

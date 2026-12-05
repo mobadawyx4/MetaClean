@@ -37,6 +37,18 @@ class ComparisonResult:
     after_risk_score: int = 0
     before_risk_level: str = ""
     after_risk_level: str = ""
+    # Container-level and preview-level differences (2.0.1).  These are
+    # descriptive strings so the existing JSON shape stays backwards
+    # compatible for consumers that ignore unknown keys.
+    container_changes: List[str] = field(default_factory=list)
+    before_container: Dict[str, object] = field(default_factory=dict)
+    after_container: Dict[str, object] = field(default_factory=dict)
+    thumbnails_before: int = 0
+    thumbnails_after: int = 0
+
+    @property
+    def risk_score_change(self) -> int:
+        return self.before_risk_score - self.after_risk_score
 
     @property
     def removed_count(self) -> int:
@@ -77,6 +89,46 @@ def _sensitive_by_key(scan: ScanResult) -> Dict[str, RiskAssessmentItem]:
         if item.risk_level.priority >= RiskLevel.MEDIUM.priority:
             result[item.tag_key] = item
     return result
+
+
+def _container_snapshot(scan: ScanResult) -> Dict[str, object]:
+    analysis = getattr(scan, "file_analysis", None)
+    if analysis is None:
+        return {}
+    inventory = getattr(analysis, "inventory", None)
+    return {
+        "format": getattr(analysis, "detected_format", None),
+        "trailing_kind": getattr(analysis, "trailing_data_kind", ""),
+        "trailing_bytes": int(getattr(analysis, "trailing_data_bytes", 0) or 0),
+        "has_icc_profile": bool(getattr(analysis, "has_icc_profile", False)),
+        "n_frames": int(getattr(analysis, "n_frames", 1) or 1),
+        "unknown_structures": len(inventory.unknown_structures) if inventory else 0,
+        "thumbnail_structures": len(inventory.thumbnail_structures) if inventory else 0,
+        "embedded_thumbnail_tags": len(
+            getattr(analysis, "embedded_thumbnail_tags", []) or []
+        ),
+    }
+
+
+def _container_changes(
+    before: Dict[str, object], after: Dict[str, object]
+) -> List[str]:
+    changes: List[str] = []
+    if not before or not after:
+        return changes
+    for key, label in (
+        ("format", "detected format"),
+        ("trailing_kind", "trailing-data classification"),
+        ("trailing_bytes", "trailing-data byte count"),
+        ("has_icc_profile", "ICC profile presence"),
+        ("n_frames", "frame count"),
+        ("unknown_structures", "unknown structure count"),
+        ("thumbnail_structures", "thumbnail structure count"),
+        ("embedded_thumbnail_tags", "embedded thumbnail tag count"),
+    ):
+        if before.get(key) != after.get(key):
+            changes.append(f"{label}: {before.get(key)!r} -> {after.get(key)!r}")
+    return changes
 
 
 def compare_scans(before: ScanResult, after: ScanResult) -> ComparisonResult:
@@ -129,6 +181,17 @@ def compare_scans(before: ScanResult, after: ScanResult) -> ComparisonResult:
         if key in after_sensitive and key not in {i.tag_key for i in result.sensitive_remaining}:
             result.sensitive_remaining.append(after_sensitive[key])
 
+    result.before_container = _container_snapshot(before)
+    result.after_container = _container_snapshot(after)
+    result.container_changes = _container_changes(
+        result.before_container, result.after_container
+    )
+    result.thumbnails_before = int(result.before_container.get("thumbnail_structures", 0)) + int(
+        result.before_container.get("embedded_thumbnail_tags", 0)
+    )
+    result.thumbnails_after = int(result.after_container.get("thumbnail_structures", 0)) + int(
+        result.after_container.get("embedded_thumbnail_tags", 0)
+    )
     return result
 
 
@@ -159,6 +222,12 @@ def comparison_to_dict(comparison: ComparisonResult) -> Dict[str, object]:
         "sensitive_remaining_count": comparison.sensitive_remaining_count,
         "risk_score_before": comparison.before_risk_score,
         "risk_score_after": comparison.after_risk_score,
+        "risk_score_change": comparison.risk_score_change,
         "risk_level_before": comparison.before_risk_level,
         "risk_level_after": comparison.after_risk_level,
+        "container_changes": list(comparison.container_changes),
+        "before_container": dict(comparison.before_container),
+        "after_container": dict(comparison.after_container),
+        "thumbnails_before": comparison.thumbnails_before,
+        "thumbnails_after": comparison.thumbnails_after,
     }

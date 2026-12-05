@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import List, Optional
 
@@ -9,7 +10,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QStackedWidget,
@@ -18,11 +18,12 @@ from PySide6.QtWidgets import (
 )
 
 import config
+from modules.safe_display import sanitize_text
 from metaclean_gui import services
 from metaclean_gui.labels import SCAN_MODE_LABELS, human_bytes
 from metaclean_gui.pages.base import BasePage
 from metaclean_gui.session import SessionStore
-from metaclean_gui.util import clear_layout, label, save_clipboard_image, scrub_paths, themed_button
+from metaclean_gui.util import clear_layout, label, scrub_paths, themed_button
 from metaclean_gui.widgets.cards import (
     Badge,
     Banner,
@@ -30,10 +31,9 @@ from metaclean_gui.widgets.cards import (
     EmptyState,
     KeyValueGrid,
     ScannerRiskSummaryCard,
-    SectionHeader,
     top_aligned,
 )
-from metaclean_gui.widgets.file_selector import ImagePathEdit, PathSelector
+from metaclean_gui.widgets.image_input import ImageInput
 from metaclean_gui.widgets.metadata_view import MetadataPanel
 from metaclean_gui.workers import OperationController, TaskRunner
 
@@ -58,6 +58,7 @@ class ScannerPage(BasePage):
         self._current_index = -1
         self._busy = False
         self._preview_path: str | None = None
+        self._auto_scan_user_selection = True
         self.setAcceptDrops(True)
 
         self.toolbar = self._build_toolbar()
@@ -69,10 +70,11 @@ class ScannerPage(BasePage):
         self.stack = QStackedWidget()
         self.empty_state = EmptyState(
             "No scan yet",
-            "Open an image, paste from clipboard (Ctrl+V), or drag and drop files here. "
-            "Metadata is read only; the original file is never modified.",
+            "Choose an image from your device, paste from the clipboard (Ctrl+V), or drag "
+            "and drop files onto the image input above. Metadata is read only; the original "
+            "file is never modified.",
             icon_name="scan",
-            action_text="Open image",
+            action_text="Choose image",
             action=lambda: self.choose_file(auto_scan=True),
             action_icon="folder",
         )
@@ -87,7 +89,7 @@ class ScannerPage(BasePage):
         card = Card()
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(label("INPUT IMAGES", "eyebrow"))
+        top.addWidget(label("SCAN SETUP", "eyebrow"))
         top.addStretch(1)
         self.mode_combo = QComboBox()
         for key in config.SCAN_MODES:
@@ -97,18 +99,6 @@ class ScannerPage(BasePage):
         top.addWidget(label("Scan mode", "muted"))
         top.addWidget(self.mode_combo)
 
-        self.open_button = themed_button(
-            "Open image", "folder", role="text", size=16, variant="ghost", tooltip="Open image (Ctrl+O)"
-        )
-        self.open_button.clicked.connect(lambda: self.choose_file(auto_scan=True))
-        top.addWidget(self.open_button)
-
-        self.paste_button = themed_button(
-            "Paste image", "image", role="text", size=16, variant="ghost", tooltip="Paste image from clipboard (Ctrl+V)"
-        )
-        self.paste_button.clicked.connect(self.paste_image)
-        top.addWidget(self.paste_button)
-
         self.scan_button = themed_button(
             "Scan", "scan", role="onPrimary", size=16, variant="primary", tooltip="Scan selected image (Ctrl+R)"
         )
@@ -116,37 +106,23 @@ class ScannerPage(BasePage):
         top.addWidget(self.scan_button)
         card.add_layout(top)
 
-        self.selector = PathSelector(
-            "Image selection",
-            mode="open_files",
-            placeholder="Select images, paste from clipboard, or drag and drop here",
-            hint="JPEG · PNG · WebP · TIFF · BMP",
+        self.selector = ImageInput(
+            "Input images",
+            multi=True,
+            placeholder="Type or paste an image path, then press Enter",
+            hint="One or more images, scanned together",
+            empty_title="Drop images here",
         )
         self.selector.paths_changed.connect(self._on_paths_changed)
+        self.selector.user_selected.connect(self._on_user_selection)
+        self.selector.validation_failed.connect(self._on_validation_failed)
         card.add(self.selector)
 
-        path_row = QHBoxLayout()
-        path_row.setSpacing(8)
-        path_row.addWidget(label("Image path", "muted"))
-        self.path_edit = ImagePathEdit()
-        self.path_edit.setPlaceholderText("Type or paste an image path, then press Enter (e.g. /home/user/Pictures/photo.jpg)")
-        self.path_edit.setClearButtonEnabled(True)
-        self.path_edit.returnPressed.connect(self.load_manual_path)
-        self.path_edit.image_pasted.connect(self.paste_image)
-        path_row.addWidget(self.path_edit, 1)
-        self.load_path_button = themed_button(
-            "Load & scan", "scan", role="onPrimary", size=15, variant="primary"
-        )
-        self.load_path_button.clicked.connect(self.load_manual_path)
-        path_row.addWidget(self.load_path_button)
-        card.add_layout(path_row)
-
-        self.import_hint = label(
-            "Tip: you can also drag and drop images anywhere on this page, or press Ctrl+V to paste a screenshot/image from the clipboard.",
-            "faint",
-            wrap=True,
-        )
-        card.add(self.import_hint)
+        # Backward-compatible attributes retained for existing callers.
+        self.path_edit = self.selector.line_edit
+        self.load_path_button = self.selector.use_path_button
+        self.open_button = self.selector.choose_button
+        self.paste_button = self.selector.paste_button
 
         bottom = QHBoxLayout()
         bottom.setSpacing(8)
@@ -231,18 +207,27 @@ class ScannerPage(BasePage):
         self._invalidate_results("Scan mode changed. Run a new scan to refresh the results.")
 
     def _on_paths_changed(self, paths: List[str]) -> None:
-        if hasattr(self, "path_edit"):
-            value = paths[0] if len(paths) == 1 else ""
-            if self.path_edit.text() != value:
-                self.path_edit.blockSignals(True)
-                self.path_edit.setText(value)
-                self.path_edit.blockSignals(False)
         # Always clear results from a previous image before showing a new one.
         self._invalidate_results()
         if paths:
             self.banner.setVisible(False)
+        self._set_preview(paths[0] if len(paths) == 1 else None)
         self.scan_button.setEnabled(bool(paths) and not self._busy)
         self._update_empty_state()
+
+    def _on_user_selection(self, paths: List[str]) -> None:
+        if not paths or self._busy:
+            return
+        if self._auto_scan_user_selection:
+            self.start_scan()
+
+    def _on_validation_failed(self, title: str, message: str) -> None:
+        level = (
+            "warning"
+            if title in ("No image selected", "Enter an image path", "No image dropped")
+            else "error"
+        )
+        self.banner.show_message(level, title, scrub_paths(message))
 
     def _invalidate_results(self, reason: str = "") -> None:
         had_results = bool(self.results) or self.stack.currentIndex() == 1
@@ -292,27 +277,21 @@ class ScannerPage(BasePage):
         else:
             self.empty_state.set_content(
                 "No scan yet",
-                "Open an image, paste from clipboard (Ctrl+V), or drag and drop files here. "
-                "Metadata is read only; the original file is never modified.",
+                "Choose an image, paste from the clipboard (Ctrl+V), or drag and drop files "
+                "onto the image input. Metadata is read only; the original file is never modified.",
             )
             self.empty_state.set_action(
-                "Open image", lambda: self.choose_file(auto_scan=True), "folder"
+                "Choose image", lambda: self.choose_file(auto_scan=True), "folder"
             )
-        self.empty_state.set_action_visible(True)
+        # The input area above already provides the same actions, so the empty
+        # state stays informational instead of presenting a second CTA.
+        self.empty_state.set_action_visible(False)
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         self.selector.set_enabled(not busy)
         self.mode_combo.setEnabled(not busy)
         self.result_combo.setEnabled(not busy)
-        if hasattr(self, "open_button"):
-            self.open_button.setEnabled(not busy)
-        if hasattr(self, "paste_button"):
-            self.paste_button.setEnabled(not busy)
-        if hasattr(self, "path_edit"):
-            self.path_edit.setEnabled(not busy)
-        if hasattr(self, "load_path_button"):
-            self.load_path_button.setEnabled(not busy)
         self.scan_button.setEnabled(not busy and bool(self.selector.paths()))
         self.scan_button.setText("Scanning…" if busy else "Scan")
         self._update_empty_state()
@@ -355,6 +334,30 @@ class ScannerPage(BasePage):
                     f"Supported extensions are: {supported}.",
                 )
                 return False
+            try:
+                size = candidate.stat().st_size
+            except OSError as exc:
+                self.banner.show_message(
+                    "error",
+                    "Image cannot be read",
+                    scrub_paths(f"The file could not be read: {exc.strerror or exc}."),
+                )
+                return False
+            if size > config.MAX_FILE_SIZE_BYTES:
+                self.banner.show_message(
+                    "error",
+                    "Image is too large",
+                    f"This file is {human_bytes(size)}. The configured limit is "
+                    f"{human_bytes(config.MAX_FILE_SIZE_BYTES)}.",
+                )
+                return False
+            if size == 0 or not os.access(candidate, os.R_OK):
+                self.banner.show_message(
+                    "error",
+                    "Image cannot be read",
+                    "The file is empty or cannot be read with the current permissions.",
+                )
+                return False
             normalized.append(str(candidate))
         if not normalized:
             self.banner.show_message(
@@ -366,9 +369,6 @@ class ScannerPage(BasePage):
         # Clear the previous image's results before the new selection appears.
         self._invalidate_results()
         self.selector.set_paths(normalized)
-        self._set_preview(normalized[0] if len(normalized) == 1 else None)
-        self.scan_button.setEnabled(not self._busy)
-        self._update_empty_state()
         if auto_scan:
             self.start_scan()
         return True
@@ -376,9 +376,12 @@ class ScannerPage(BasePage):
     def choose_file(self, auto_scan: bool = True) -> None:
         if self._busy:
             return
-        self.selector.browse()
-        if self.selector.paths():
-            self._apply_paths(self.selector.paths(), auto_scan=auto_scan)
+        previous = self._auto_scan_user_selection
+        self._auto_scan_user_selection = auto_scan
+        try:
+            self.selector.browse()
+        finally:
+            self._auto_scan_user_selection = previous
 
     def load_paths(self, paths: List[str], auto_scan: bool = False) -> None:
         """Programmatic selection used by tests and quick actions."""
@@ -387,15 +390,12 @@ class ScannerPage(BasePage):
     def load_manual_path(self) -> None:
         if self._busy:
             return
-        text = self.path_edit.text().strip()
-        if not text:
-            self.banner.show_message(
-                "warning",
-                "Enter an image path",
-                "Type or paste a path such as /home/user/Pictures/photo.jpg.",
-            )
-            return
-        self._apply_paths([text], auto_scan=True)
+        previous = self._auto_scan_user_selection
+        self._auto_scan_user_selection = True
+        try:
+            self.selector.load_manual_path()
+        finally:
+            self._auto_scan_user_selection = previous
 
     def open_image(self, auto_scan: bool = True) -> None:
         self.choose_file(auto_scan=auto_scan)
@@ -404,60 +404,43 @@ class ScannerPage(BasePage):
         if self._busy:
             self.banner.show_message("warning", "Scan in progress", "Wait for the current scan to finish before pasting another image.")
             return
-        path = save_clipboard_image()
+        path = self.selector.paste_image()
         if path is None:
-            self.banner.show_message(
-                "warning",
-                "No image in clipboard",
-                "Copy an image or take a screenshot first, then press Ctrl+V or click Paste image.",
-            )
+            if getattr(self.selector, "last_error", None) is None:
+                self.banner.show_message(
+                    "warning",
+                    "No image in clipboard",
+                    "Copy an image or take a screenshot first, then press Ctrl+V or click Paste image.",
+                )
             return
-        if self._apply_paths([str(path)], auto_scan=True):
-            self.banner.show_message(
-                "success",
-                "Image pasted from clipboard",
-                f"Saved a private temporary copy as {path.name}. The clipboard image is never modified.",
-            )
+        self.banner.show_message(
+            "success",
+            "Image pasted from clipboard",
+            f"Saved a private temporary copy as {sanitize_text(path.name, limit=200)}. "
+            "The clipboard image is never modified.",
+        )
 
     # ------------------------------------------------------------------
     def dragEnterEvent(self, event) -> None:  # type: ignore[override]
+        if self._busy:
+            return
         mime = event.mimeData()
         if mime is not None and (mime.hasUrls() or mime.hasImage()):
+            self.selector.set_drop_highlight(True)
             event.acceptProposedAction()
-            self.toolbar.setProperty("dropActive", True)
-            self.toolbar.style().unpolish(self.toolbar)
-            self.toolbar.style().polish(self.toolbar)
             return
         super().dragEnterEvent(event)
 
     def dragLeaveEvent(self, event) -> None:  # type: ignore[override]
-        self.toolbar.setProperty("dropActive", False)
-        self.toolbar.style().unpolish(self.toolbar)
-        self.toolbar.style().polish(self.toolbar)
+        self.selector.set_drop_highlight(False)
         super().dragLeaveEvent(event)
 
     def dropEvent(self, event) -> None:  # type: ignore[override]
-        self.toolbar.setProperty("dropActive", False)
-        self.toolbar.style().unpolish(self.toolbar)
-        self.toolbar.style().polish(self.toolbar)
-        mime = event.mimeData()
-        if mime is None:
+        self.selector.set_drop_highlight(False)
+        if self._busy:
             return
-        paths: List[str] = []
-        if mime.hasUrls():
-            for url in mime.urls():
-                local = url.toLocalFile()
-                if local:
-                    p = Path(local)
-                    if p.is_file():
-                        paths.append(str(p))
-        if not paths and mime.hasImage():
-            path = save_clipboard_image()
-            if path is not None:
-                paths = [str(path)]
-        if paths:
-            if self._apply_paths(paths, auto_scan=True):
-                event.acceptProposedAction()
+        if self.selector.handle_drop(event):
+            event.acceptProposedAction()
 
     # ------------------------------------------------------------------
     def start_scan(self) -> None:
@@ -495,7 +478,7 @@ class ScannerPage(BasePage):
         self.result_combo.blockSignals(True)
         self.result_combo.clear()
         for index, result in enumerate(self.results):
-            name = Path(result.file_path).name
+            name = sanitize_text(Path(result.file_path).name, limit=200)
             status = "invalid" if not result.validation.is_valid else (
                 f"{result.privacy_report.overall_risk.value.lower()} risk"
                 if result.privacy_report else "scanned"
@@ -540,8 +523,8 @@ class ScannerPage(BasePage):
         validation = result.validation
         self._set_preview(result.file_path if validation.is_valid else None)
         self.risk_card.set_report(result.privacy_report)
-        self.file_card.set_value("Filename", result.file_path.name)
-        self.file_card.set_value("Format", validation.format_name or "Unknown")
+        self.file_card.set_value("Filename", sanitize_text(result.file_path.name, limit=300))
+        self.file_card.set_value("Format", sanitize_text(validation.format_name or "Unknown", limit=120))
         dims = (
             f"{validation.dimensions[0]} × {validation.dimensions[1]}"
             if validation.dimensions else "—"

@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import config
+from modules.batch_queue import BatchQueue, BatchQueueError, QueueJob
 from modules.image_validator import safe_resolve_path
 from modules.metadata_remover import MetadataRemover, RemovalResult
 from modules.metadata_scanner import MetadataScanner
@@ -29,6 +31,7 @@ from modules.metadata_verifier import (
     MetadataVerifier,
     VerificationOutcome,
     VerificationReport,
+    VerificationState,
     VerificationStatus,
 )
 from modules.report_generator import export_batch_csv, export_json_report
@@ -54,6 +57,7 @@ class BatchFileResult:
     removal_status: str = "PENDING"
     verification_status: str = "PENDING"
     verification_outcome: str = "PENDING"
+    verification_state: str = "PENDING"
     error_message: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
     tags_count: int = 0
@@ -62,6 +66,11 @@ class BatchFileResult:
     duplicate_of: Optional[Path] = None
     is_symlink: bool = False
     skipped: bool = False
+    cancelled: bool = False
+    resumed_skip: bool = False
+    # Retained only in memory when correlation is requested; never serialised
+    # to a queue or a redacted report.
+    scan: Optional[Any] = None
 
 
 @dataclass
@@ -86,6 +95,10 @@ class BatchSummary:
     total_tags: int = 0
     total_sensitive_tags: int = 0
     scan_only: bool = False
+    cancelled: bool = False
+    cancelled_count: int = 0
+    skipped_queue: int = 0
+    queue_path: Optional[Path] = None
 
 
 def generate_collision_free_path(dest_dir: Path, original_filename: str) -> Path:
@@ -111,6 +124,17 @@ def _sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
                 break
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _normalise_categories(categories: Optional[List[str] | str]) -> List[str]:
+    """Normalises the many category spellings accepted by the CLI/GUI."""
+    if categories is None:
+        return ["all"]
+    if isinstance(categories, str):
+        values = [part.strip().lower() for part in categories.split(",")]
+    else:
+        values = [str(part).strip().lower() for part in categories]
+    return sorted({value for value in values if value})
 
 
 class BatchProcessor:
@@ -192,11 +216,24 @@ class BatchProcessor:
         scan_mode: str = "standard",
         profile: Optional[str] = None,
         max_files: Optional[int] = None,
+        cancel_event: Optional[threading.Event] = None,
+        queue: Optional[BatchQueue] = None,
+        collect_scans: bool = False,
     ) -> BatchSummary:
         """Processes (or scans) supported images in ``input_dir``.
 
         Failures are isolated per file so a corrupted image does not interrupt
         the batch.
+
+        Cancellation is cooperative and only checked *between* files.  Each
+        file's removal is an atomic replace inside
+        :class:`~modules.metadata_remover.MetadataRemover`, so a cancel request
+        can never interrupt a half-written output.  When ``cancel_event`` is
+        set, the remaining files are reported as cancelled rather than failed.
+
+        When ``queue`` is supplied, files whose current path/size/mtime already
+        completed successfully are skipped before any work begins, and every
+        processed result is recorded.  The queue stores no metadata.
         """
         in_dir = safe_resolve_path(
             input_dir, must_exist=True, allow_dir=True, role="input directory"
@@ -229,6 +266,36 @@ class BatchProcessor:
             except ValueError as exc:
                 raise ValueError(str(exc)) from exc
 
+        # The queue is job-scoped: a completion only suppresses work for the
+        # exact operation/profile/categories/scan mode/output/options that
+        # produced it.  A scan-only run or a weaker clean can never make a
+        # different cleaning job look finished.
+        if queue is not None:
+            if scan_only:
+                operation = "scan"
+                job_categories = _normalise_categories(categories)
+            else:
+                operation = "clean"
+                job_categories = (
+                    list(category_list)
+                    if category_list is not None
+                    else _normalise_categories(categories)
+                )
+            queue.set_job(
+                QueueJob(
+                    operation=operation,
+                    profile=profile,
+                    categories=tuple(job_categories),
+                    scan_mode=scan_mode,
+                    output_dir=str(out_dir) if out_dir is not None else None,
+                    overwrite=overwrite,
+                    recursive=recursive,
+                    follow_symlinks=follow_symlinks,
+                    skip_duplicates=skip_duplicates,
+                    max_files=max_files,
+                )
+            )
+
         discovery_warnings: List[str] = []
         image_files = self.discover_images(
             in_dir,
@@ -239,6 +306,8 @@ class BatchProcessor:
         )
         summary = BatchSummary(total_found=len(image_files), scan_only=scan_only)
         summary.skipped_symlinks = len(discovery_warnings)
+        if queue is not None:
+            summary.queue_path = queue.path
 
         limit = max_files if max_files is not None else config.MAX_BATCH_FILES
         # F-19: an explicit --max-files request is clamped to a hard ceiling so a
@@ -263,9 +332,47 @@ class BatchProcessor:
 
         seen_hashes: Dict[str, Path] = {}
 
+        def _queue_record(path: Path, status: str, output_path: Optional[Path] = None) -> None:
+            if queue is None:
+                return
+            if status == "completed":
+                queue.mark_completed(path, output_path=output_path)
+            elif status == "failed":
+                queue.mark_failed(path)
+            try:
+                queue.save()
+            except (OSError, BatchQueueError) as exc:
+                # A queue write failure must never abort the actual batch.
+                discovery_warnings.append(f"Batch queue could not be saved: {exc}")
+
         for idx, img_path in enumerate(image_files, 1):
+            # Safe cancellation checkpoint: before a new file is read or a new
+            # atomic replacement begins.  Nothing outside the remover's own
+            # atomic move has been started for this file at this point.
+            if cancel_event is not None and cancel_event.is_set():
+                summary.cancelled = True
+                summary.cancelled_count = len(image_files) - (idx - 1)
+                break
+
             res = BatchFileResult(input_path=img_path, scan_mode=scan_mode)
             res.is_symlink = img_path.is_symlink()
+
+            # Resume support: skip a file only when the exact current version
+            # (path + size + mtime) already completed this job.  A touched or
+            # replaced file is processed again, and a cleaning job additionally
+            # requires the recorded output to still exist.
+            if queue is not None and queue.is_completed(
+                img_path, require_output=not scan_only
+            ):
+                res.skipped = True
+                res.resumed_skip = True
+                res.verification_status = "SKIPPED"
+                res.verification_outcome = "SKIPPED (ALREADY COMPLETED)"
+                summary.skipped_queue += 1
+                summary.file_results.append(res)
+                if progress_callback:
+                    progress_callback(res, idx, len(image_files))
+                continue
 
             # Following a symlink is only possible via the explicit
             # ``follow_symlinks`` opt-in.  The scanner and remover still refuse
@@ -299,6 +406,8 @@ class BatchProcessor:
 
                 # 1. Validation and scan.
                 scan = self.scanner.scan(read_path, mode=scan_mode)
+                if collect_scans:
+                    res.scan = scan
                 res.format_name = scan.validation.format_name or "UNKNOWN"
                 res.original_size = scan.validation.file_size
                 res.tags_count = scan.total_embedded_tags
@@ -313,6 +422,7 @@ class BatchProcessor:
                     summary.verification_failed_count += 1
                     summary.processed_count += 1
                     summary.file_results.append(res)
+                    _queue_record(img_path, "failed")
                     if progress_callback:
                         progress_callback(res, idx, len(image_files))
                     continue
@@ -338,6 +448,7 @@ class BatchProcessor:
                     summary.success_count += 1
                     summary.processed_count += 1
                     summary.file_results.append(res)
+                    _queue_record(img_path, "completed")
                     if progress_callback:
                         progress_callback(res, idx, len(image_files))
                     continue
@@ -370,6 +481,7 @@ class BatchProcessor:
                     summary.verification_failed_count += 1
                     summary.processed_count += 1
                     summary.file_results.append(res)
+                    _queue_record(img_path, "failed")
                     if progress_callback:
                         progress_callback(res, idx, len(image_files))
                     continue
@@ -387,17 +499,20 @@ class BatchProcessor:
                 )
                 res.verification_status = verification.status.value
                 res.verification_outcome = verification.outcome.value
+                res.verification_state = verification.verification_state.value
                 res.warnings.extend(verification.limitations)
+                if verification.verification_state != VerificationState.CLEAN:
+                    res.warnings.extend(verification.residual_reasons)
 
-                if verification.status == VerificationStatus.PASS:
+                if verification.verification_state == VerificationState.CLEAN:
                     summary.pass_count += 1
                     summary.success_count += 1
                     res.success = True
-                elif verification.status == VerificationStatus.WARNING:
+                elif verification.verification_state == VerificationState.RESIDUAL_RISK:
                     summary.warning_count += 1
                     summary.success_count += 1
                     res.success = True
-                elif verification.status == VerificationStatus.INCOMPLETE:
+                elif verification.verification_state == VerificationState.UNVERIFIED:
                     summary.incomplete_count += 1
                     summary.failure_count += 1
                 else:
@@ -424,9 +539,23 @@ class BatchProcessor:
 
             summary.processed_count += 1
             summary.file_results.append(res)
+            if not res.skipped:
+                _queue_record(
+                    img_path,
+                    "completed" if res.success else "failed",
+                    output_path=res.output_path if res.success else None,
+                )
 
             if progress_callback:
                 progress_callback(res, idx, len(image_files))
+
+        if cancel_event is not None and cancel_event.is_set():
+            summary.cancelled = True
+            if queue is not None:
+                try:
+                    queue.save()
+                except (OSError, BatchQueueError) as exc:
+                    discovery_warnings.append(f"Batch queue could not be saved: {exc}")
 
         if discovery_warnings:
             summary.file_results[0].warnings.extend(discovery_warnings) if summary.file_results else None

@@ -211,3 +211,140 @@ This document tracks the audit, implementation, and test verification status for
   - `modules/report_generator.py`: `export_batch_report` defaults to `redact=True`. Both single-file and batch exporters support `json`, `csv`, and `html` with consistent redaction allowlists and injection protection.
 - **Relevant Files**: `modules/report_generator.py`, `main.py`
 - **Test Evidence**: `tests/test_comparison_report.py::test_batch_exports_json_csv_html`, `tests/test_comparison_report.py::test_export_report_dispatch_and_errors`.
+
+---
+
+## 2.0.1 — Verification-integrity milestone
+
+This addendum records work completed after the F-10..F-27 review. It is not a
+claim that every audit hypothesis was reproduced; the audit reports were not
+available in the repository during this work.
+
+- **Container inventory**: `modules/container_inventory.py` adds a bounded,
+  read-only walk of JPEG/PNG/WebP/TIFF/BMP with structure offsets,
+  classifications, CRC validation, truncation handling, unknown structures and
+  trailing-data classification (`padding`, `unknown`, `appended`).
+- **Three-state verification**: `VerificationState` (`CLEAN`, `RESIDUAL RISK`,
+  `UNVERIFIED`) is additive; the legacy `VerificationOutcome` remains for
+  compatibility. The verifier always builds its own inventory rather than
+  trusting the scan mode.
+- **Cleaning plan**: `modules/cleaning_plan.py` provides one deterministic plan
+  used by `clean --dry-run`, execution category resolution and the GUI preview.
+- **Pixel integrity**: `modules/pixel_integrity.py` compares decoded pixels
+  (`EXACT`, `LOSSLESS`, `LOSSY`, `UNAVAILABLE`) frame by frame, including
+  animated WebP and multi-page TIFF.
+- **Privacy taxonomy**: person/face region data and explicit URLs are now
+  classified; `PrivacyReport.ruleset_version` records the taxonomy version.
+- **Tests**: 336 non-GUI + 97 GUI tests passing on Linux at that milestone
+  (the 2.0.2 suite is 437 non-GUI + 97 GUI). Windows GUI was not executed in
+  this environment.
+
+### 2.0.1 completion pass
+
+- **Batch cancellation**: `BatchProcessor.process_batch` accepts a
+  `threading.Event` checked only between files. Atomic output writes are never
+  interrupted. CLI maps `SIGINT` to the event; the GUI exposes **Cancel batch**.
+- **Local resume queue**: `modules/batch_queue.py` is a versioned, atomic,
+  metadata-free JSON queue keyed by path + size + mtime (superseded in 2.0.2 by
+  job-scoped schema v2). Stale entries are invalidated when a file changes.
+- **Named presets**: `modules/presets.py` provides strict, versioned validation,
+  atomic storage, import/export, and refuses built-in profile shadowing. CLI
+  `preset` subcommand and a Settings-page editor are wired.
+- **Batch correlation**: `modules/batch_correlation.py` produces an in-memory,
+  redacted-by-default summary of shared device/serial/software/GPS/timestamp
+  values. Opt-in via `batch --correlate`; explicitly labelled as correlation,
+  not attribution.
+- **Audit manifest**: `modules/audit_manifest.py` records SHA-256 digests of the
+  original, cleaned and report files plus tool/ruleset versions, state and scope.
+  It states that digests do not prove authenticity or ownership.
+- **Thumbnails and coverage**: `ContainerInventory.coverage()` reports per-frame
+  and per-page coverage; incomplete walks are never upgraded to complete.
+  Thumbnail structures are surfaced in reports.
+- **Deterministic projection**: the cleaning plan now includes a labelled risk
+  projection and a source-version identity (`size + mtime + SHA-256`); execution
+  refuses a stale plan.
+- **Pixel integrity**: adds ICC profile, orientation and animation-timing
+  preservation checks alongside RGB/alpha comparison.
+- **Differential reports**: comparison adds container changes and thumbnail
+  counts without removing existing keys.
+- **Adversarial corpus**: `tests/test_adversarial_corpus.py` feeds malformed and
+  deterministically mutated containers to the inspector and scanner.
+- **CI**: `.github/workflows/ci.yml` runs Linux and Windows non-GUI tests plus
+  offscreen Linux GUI tests.
+
+## 2.0.3 — GUI input consolidation and status clarity
+
+This pass consolidates image selection in the desktop application and separates
+cleaning execution from independent verification. Backend behaviour, CLI
+commands, profiles, categories, scan modes, report formats and existing pages
+are unchanged.
+
+- **Unified input**: `metaclean_gui/widgets/image_input.py` provides one area
+  for choose-device, clipboard-image paste, drag and drop, manual path and
+  removal. The Metadata Scanner and Privacy Cleaner use it; the Scanner keeps
+  multi-image selection with an explicit count.
+- **No duplicate controls**: the Scanner and Cleaner no longer render separate
+  Open/Paste rows, a second manual-path row, empty-state input CTAs, or page
+  header input actions. Each page has one input area and one primary action.
+- **Non-destructive validation**: an invalid path, unsupported extension or
+  unreadable file leaves the previous valid selection intact and reports the
+  reason in the page banner.
+- **Cleaner result clarity**: the result header reports cleaning execution with
+  a neutral `CLEANING SUCCEEDED`/`CLEANING FAILED` badge. Independent
+  verification is presented separately; only an exact `VERIFIED CLEAN` outcome
+  receives the green badge and success banner. Partial and remaining-data
+  outcomes stay `NOT VERIFIED CLEAN`.
+- **Version**: application and GUI version bumped to `2.0.3`.
+- **Tests**: 437 non-GUI + 107 desktop GUI tests passing on Linux after this
+  pass (544 total). Windows GUI was not executed locally.
+
+## 2.0.2 — Independent-audit remediation
+
+This pass resolves the confirmed findings from the independent 2.0.1 audit. It
+is additive and leaves all existing commands, profiles, categories, scan modes
+and report formats intact.
+
+- **Job-scoped queue (schema v2)**: `modules/batch_queue.py` now stores a
+  fingerprint per job covering operation, profile, categories, scan mode, output
+  directory, overwrite/recursive/symlink/duplicate options and `max_files`.
+  Scan-only and weaker-profile completions cannot suppress a different cleaning
+  job. Cleaning completions require the recorded output to still exist. Saves
+  are atomic and merged under a lock; malformed documents are rejected and the
+  unscoped 2.0.1 schema is deliberately discarded.
+- **Queue accounting**: queue-skipped files are no longer counted as processed,
+  and an all-skipped batch returns a non-zero exit code instead of reporting
+  success.
+- **Pixel integrity**: `modules/pixel_integrity.py` compares the declared frame
+  count, adds `TRUNCATED`, and records how many frames were actually compared.
+  A change or frame-count difference beyond the old 64-frame cap is no longer
+  reported as `EXACT`; `Every frame` is only claimed when complete.
+- **Residual-risk semantics**: permitted trailing padding is separated from
+  residual risk (`describe_permitted_padding` / `informational_notes`) and no
+  longer appears in residual reasons.
+- **Correlation redaction**: `modules/batch_correlation.py` now fully redacts
+  values, retaining only length, instead of leaking the last two characters.
+- **Preset import limits**: `modules/presets.py` enforces a 1 MiB file limit and
+  a 1000-preset count limit, and refuses symlinked import sources.
+- **Image decode limits**: `modules/image_validator.py` centralises
+  `decode_limits()`; `modules/file_analyzer.py` enforces the configured byte
+  ceiling and applies the same decode guard instead of opening arbitrary files.
+- **Container coverage**: JFXX embedded thumbnails are inventoried as privacy
+  structures; TIFF offset/byte-count arrays use a documented bound and record a
+  coverage error instead of silently truncating at 512 entries.
+- **Output sanitisation**: `modules/safe_display.py` escapes terminal control
+  characters and bounds display length. CLI metadata values, warnings,
+  limitations, status reasons and error text, plus GUI metadata previews and
+  diagnostics, pass through it. Reports remain escaped/redacted separately.
+- **Cleaning-plan contract**: `modules/cleaning_plan.py` gains a versioned,
+  self-describing document, strict `from_dict`/`load_plan` validation, atomic
+  `save_plan`, and fingerprint verification. The new `plan` command builds,
+  saves and executes a reviewed plan after revalidating resolved path, size,
+  mtime and SHA-256, both before display and immediately before the first write.
+  A filesystem race between the final check and the atomic replacement is a
+  documented residual limitation, not a silent guarantee.
+- **Limits and counters**: batch `processed_count` excludes queue skips; the
+  remaining counters retain their existing meanings.
+- **Documentation**: README, CHANGELOG, ARCHITECTURE, METHODOLOGY, ROADMAP and
+  this file were updated to describe the implemented behaviour rather than the
+  older 64-frame/global-queue behaviour.
+- **Tests**: 437 non-GUI + 97 GUI tests passing on Linux after this pass.

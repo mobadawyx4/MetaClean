@@ -157,7 +157,7 @@ overall_risk = CRITICAL
 
 The overall risk is the maximum level among findings, independent of the score.
 
-**Validity statement:** the weights, caps, and category rules are fixed constants chosen for explainability. They are not derived from a validated empirical study and should not be presented as a scientific risk metric.
+**Validity statement:** the weights, caps, and category rules are fixed constants chosen for explainability. They are not derived from a validated empirical study and should not be presented as a scientific risk metric. Reports carry `ruleset_version = 2026.12.1` so a score can be tied to the taxonomy that produced it.
 
 ## 4. Deep file analysis
 
@@ -325,6 +325,45 @@ The legacy status is computed independently and preserved for report compatibili
 | `WARNING` | Selective remnants, or sensitive residual in unselected categories. |
 | `INCOMPLETE` | Backend lacks coverage (Pillow fallback). |
 | `FAIL` | Targeted metadata remains under a full-clean request, or invalid input. |
+
+### 6.4 Three-state result and container coverage
+
+Since 2.0.1 the verifier also reports a deliberately stricter state. The legacy
+`outcome` is retained for compatibility, but the state is what the CLI and GUI
+lead with:
+
+| State | Meaning |
+| --- | --- |
+| `CLEAN` | Metadata inspection completed, container inventory completed, all required privacy checks passed, and (when an original is supplied) decoded pixels are preserved. |
+| `RESIDUAL RISK` | Inspection completed but a policy violation remains: sensitive metadata, an unknown/uninspected structure, appended data outside the logical container, or a pixel mismatch. |
+| `UNVERIFIED` | Inspection could not complete: backend lacks coverage, container parsing failed/truncated, or pixel integrity could not be established. Cleanliness is never claimed. |
+
+Precedence is explicit: `UNVERIFIED` outranks `RESIDUAL RISK`, which outranks
+`CLEAN`. The verifier always builds its own `ContainerInventory` instead of
+trusting the scan mode, so a `standard` scan cannot hide an unknown chunk or
+appended payload. Byte ranges left after the logical end are classified as
+`padding` (permitted, not a finding) or `appended`/`unknown` (residual risk);
+they are never labelled malicious on their own.
+
+### 6.5 Pixel integrity
+
+When `--original` is supplied, both files are decoded and compared frame by
+frame:
+
+| Status | Meaning |
+| --- | --- |
+| `EXACT` | Same declared frame count, dimensions, mode and pixel values; every declared frame was compared. |
+| `LOSSLESS` | Same pixel values after RGBA normalisation; stored mode differs. |
+| `LOSSY` | Pixel values, dimensions or frame count changed. Metadata-only cleaning must not do this; the result becomes `RESIDUAL RISK`. |
+| `TRUNCATED` | Declared frame count exceeds the comparison bound or decoding stopped early. Only the compared prefix is known to match; the result becomes `UNVERIFIED`, never `EXACT`. |
+| `UNAVAILABLE` | Decoding/comparison failed; the result becomes `UNVERIFIED`. |
+
+Animated WebP and multi-page TIFF are compared frame by frame. The comparison
+bound is `MAX_FRAMES = 64`; when either file declares more frames, or fewer
+frames can be decoded than declared, the status is `TRUNCATED` and the reason
+states how many frames were actually compared. A clean metadata result never
+overrides a failed or incomplete pixel comparison, and `Every frame` is claimed
+only when every declared frame was actually compared.
 
 ## 7. Comparison methodology
 

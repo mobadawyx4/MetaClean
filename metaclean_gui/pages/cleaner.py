@@ -19,7 +19,9 @@ from PySide6.QtWidgets import (
 )
 
 import config
+from modules.cleaning_plan import build_cleaning_plan
 from modules.metadata_verifier import VerificationOutcome
+from modules.safe_display import sanitize_text
 from metaclean_gui import services, settings as settings_mod
 from metaclean_gui.labels import (
     category_label,
@@ -38,7 +40,6 @@ from metaclean_gui.util import (
     label,
     open_in_file_manager,
     safe_error_text,
-    save_clipboard_image,
     scrub_paths,
     themed_button,
 )
@@ -47,10 +48,9 @@ from metaclean_gui.widgets.cards import (
     Banner,
     Card,
     EmptyState,
-    KeyValueGrid,
-    SectionHeader,
 )
-from metaclean_gui.widgets.file_selector import ImagePathEdit, PathSelector
+from metaclean_gui.widgets.file_selector import PathSelector
+from metaclean_gui.widgets.image_input import ImageInput
 from metaclean_gui.workers import OperationController, TaskRunner
 
 
@@ -78,6 +78,7 @@ class CleanerPage(BasePage):
         self._custom_boxes: Dict[str, QCheckBox] = {}
         self._source_scan_runner: Optional[TaskRunner] = None
         self._source_scan_token = 0
+        self._source_scan = None
         self.setAcceptDrops(True)
 
         self.toolbar = self._build_toolbar()
@@ -93,6 +94,8 @@ class CleanerPage(BasePage):
             action=self.choose_file,
             action_icon="image",
         )
+        # Selection lives in the single input area above; avoid a second CTA.
+        self.empty_state.set_action_visible(False)
         self.add(self.empty_state)
         self.preview = Card(tone="alt")
         self.preview.body.addWidget(label("CLEANING PREVIEW", "eyebrow"))
@@ -140,41 +143,22 @@ class CleanerPage(BasePage):
         top.addWidget(self.exiftool_label)
         card.add_layout(top)
 
-        self.selector = PathSelector(
+        self.selector = ImageInput(
             "Source image",
-            mode="open_file",
-            placeholder="Select the image to sanitize",
+            multi=False,
+            placeholder="Type or paste an image path, then press Enter",
             hint="The original is never modified",
+            empty_title="Drop an image here",
         )
         self.selector.paths_changed.connect(self._on_input_changed)
+        self.selector.validation_failed.connect(self._on_validation_failed)
         card.add(self.selector)
 
-        path_row = QHBoxLayout()
-        path_row.setSpacing(8)
-        path_row.addWidget(label("Image path", "muted"))
-        self.path_edit = ImagePathEdit()
-        self.path_edit.setPlaceholderText("Type or paste an image path, then press Enter")
-        self.path_edit.setClearButtonEnabled(True)
-        self.path_edit.returnPressed.connect(self.load_manual_path)
-        self.path_edit.image_pasted.connect(self.paste_image)
-        path_row.addWidget(self.path_edit, 1)
-        self.load_path_button = themed_button(
-            "Load image", "folder", role="onPrimary", size=15, variant="primary"
-        )
-        self.load_path_button.clicked.connect(self.load_manual_path)
-        path_row.addWidget(self.load_path_button)
-        card.add_layout(path_row)
-
-        import_row = QHBoxLayout()
-        import_row.setSpacing(8)
-        self.open_button = themed_button("Open image", "folder", role="text", size=15, variant="ghost", tooltip="Open image (Ctrl+O)")
-        self.open_button.clicked.connect(self.choose_file)
-        import_row.addWidget(self.open_button)
-        self.paste_button = themed_button("Paste image", "image", role="text", size=15, variant="ghost", tooltip="Paste image from clipboard (Ctrl+V)")
-        self.paste_button.clicked.connect(self.paste_image)
-        import_row.addWidget(self.paste_button)
-        import_row.addStretch(1)
-        card.add_layout(import_row)
+        # Backward-compatible attributes retained for existing callers.
+        self.path_edit = self.selector.line_edit
+        self.load_path_button = self.selector.use_path_button
+        self.open_button = self.selector.choose_button
+        self.paste_button = self.selector.paste_button
 
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -249,12 +233,6 @@ class CleanerPage(BasePage):
         self._output_manual = True
 
     def _on_input_changed(self, paths: List[str]) -> None:
-        if hasattr(self, "path_edit"):
-            value = paths[0] if paths else ""
-            if self.path_edit.text() != value:
-                self.path_edit.blockSignals(True)
-                self.path_edit.setText(value)
-                self.path_edit.blockSignals(False)
         if paths and not self._output_manual:
             self.output_selector.set_path(self.settings.suggested_output(paths[0]))
         self._invalidate_result(
@@ -262,6 +240,7 @@ class CleanerPage(BasePage):
             if paths else ""
         )
         self._source_scan_token += 1
+        self._source_scan = None
         if paths:
             self.source_scan_label.setText(
                 "Sensitive preview not requested. Click “Scan source for sensitive metadata” to scan this image."
@@ -275,8 +254,17 @@ class CleanerPage(BasePage):
         self._refresh_preview()
         self._update_buttons()
 
+    def _on_validation_failed(self, title: str, message: str) -> None:
+        level = (
+            "warning"
+            if title in ("No image selected", "Enter an image path", "No image dropped")
+            else "error"
+        )
+        self.banner.show_message(level, title, scrub_paths(message))
+
     def _start_source_scan(self, path: Optional[str]) -> None:
         self._source_scan_token += 1
+        self._source_scan = None
         token = self._source_scan_token
         if not path:
             self.source_scan_label.setText("")
@@ -304,6 +292,7 @@ class CleanerPage(BasePage):
         if token != self._source_scan_token:
             return
         self._source_scan_runner = None
+        self._source_scan = scan
         self.source_scan_button.setEnabled(bool(self.selector.path()) and not self._busy)
         self.source_scan_button.setText("Scan source for sensitive metadata")
         report = getattr(scan, "privacy_report", None)
@@ -352,6 +341,23 @@ class CleanerPage(BasePage):
         )
         self._refresh_preview()
         self._update_buttons()
+
+    def _profile_choices(self) -> List[tuple[str, str]]:
+        return services.profile_choices()
+
+    def refresh_profiles(self) -> None:
+        """Rebuilds the profile list after presets were added or removed."""
+        current = self.profile_combo.currentData()
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        for key, name in self._profile_choices():
+            self.profile_combo.addItem(name, key)
+        index = self.profile_combo.findData(current)
+        if index < 0:
+            index = self.profile_combo.findData("maximum")
+        self.profile_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.profile_combo.blockSignals(False)
+        self._refresh_profile()
 
     def _current_profile(self) -> str:
         return str(self.profile_combo.currentData() or "maximum")
@@ -491,6 +497,67 @@ class CleanerPage(BasePage):
                     wrap=True,
                 )
             )
+
+        # Deterministic plan preview: what will be removed, what is preserved,
+        # and which structures are recorded as unknown/inspected.  This is the
+        # same plan object the execution path uses, so preview and execution
+        # cannot disagree about the requested scope.
+        if input_path and categories and self._source_scan:
+            try:
+                plan = build_cleaning_plan(
+                    input_path,
+                    categories=categories,
+                    output_path=output_path,
+                    scan=self._source_scan,
+                    scan_mode="standard",
+                )
+            except Exception:
+                plan = None
+            if plan is not None:
+                self.preview_body.addWidget(
+                    label("CLEANING PLAN", "eyebrow")
+                )
+                if plan.is_full_clean:
+                    scope = "Full clean: all writable metadata blocks will be removed."
+                else:
+                    scope = "Selective clean: only the selected categories are removed."
+                self.preview_body.addWidget(label(scope, "muted", wrap=True))
+                for action in plan.removals[:8]:
+                    self.preview_body.addWidget(
+                        label(f"Remove: {action.target}", "mono", wrap=True)
+                    )
+                for action in plan.preserved[:4]:
+                    self.preview_body.addWidget(
+                        label(f"Preserve: {action.target}", "faint", wrap=True)
+                    )
+                if plan.inspections:
+                    self.preview_body.addWidget(
+                        label(
+                            f"{len(plan.inspections)} unknown/trailing structure(s) will be "
+                            "recorded, not assumed private or removed.",
+                            "muted",
+                            wrap=True,
+                        )
+                    )
+                if plan.unknown_structures:
+                    self.preview_body.addWidget(
+                        label(
+                            "Unknown structures: " + ", ".join(plan.unknown_structures[:5]),
+                            "mono",
+                            wrap=True,
+                        )
+                    )
+                for warning in plan.warnings[:3]:
+                    self.preview_body.addWidget(label(f"! {warning}", "muted", wrap=True))
+        elif input_path and not self._source_scan:
+            self.preview_body.addWidget(
+                label(
+                    "Run 'Scan source for sensitive metadata' to build the deterministic cleaning plan.",
+                    "faint",
+                    wrap=True,
+                )
+            )
+
         self.preview_body.addWidget(
             label(
                 "The original file is preserved. Cleaning writes a private temporary copy, "
@@ -535,14 +602,6 @@ class CleanerPage(BasePage):
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         self.selector.set_enabled(not busy)
-        if hasattr(self, "path_edit"):
-            self.path_edit.setEnabled(not busy)
-        if hasattr(self, "load_path_button"):
-            self.load_path_button.setEnabled(not busy)
-        if hasattr(self, "open_button"):
-            self.open_button.setEnabled(not busy)
-        if hasattr(self, "paste_button"):
-            self.paste_button.setEnabled(not busy)
         if hasattr(self, "source_scan_button"):
             self.source_scan_button.setEnabled(not busy and bool(self.selector.path()))
         self.output_selector.set_enabled(not busy)
@@ -560,35 +619,11 @@ class CleanerPage(BasePage):
     # ------------------------------------------------------------------
     def load_file(self, path: str) -> None:
         self.selector.set_path(path)
-        if hasattr(self, "path_edit") and self.path_edit.text() != path:
-            self.path_edit.blockSignals(True)
-            self.path_edit.setText(path)
-            self.path_edit.blockSignals(False)
 
     def load_manual_path(self) -> None:
         if self._busy:
             return
-        text = self.path_edit.text().strip()
-        if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
-            text = text[1:-1].strip()
-        if not text:
-            self.banner.show_message("warning", "Enter an image path", "Type or paste a path to an image file.")
-            return
-        candidate = Path(text).expanduser()
-        if not candidate.exists():
-            self.banner.show_message("error", "Image path not found", f"The path does not exist: {scrub_paths(text)}")
-            return
-        if not candidate.is_file():
-            self.banner.show_message("error", "Not a file", "The selected path is not a file.")
-            return
-        if candidate.suffix.lower() not in config.SUPPORTED_EXTENSIONS:
-            self.banner.show_message(
-                "error",
-                "Unsupported image format",
-                "Supported extensions are: " + ", ".join(sorted(config.SUPPORTED_EXTENSIONS)) + ".",
-            )
-            return
-        self.load_file(str(candidate))
+        self.selector.load_manual_path()
 
     def reset(self) -> None:
         if self._busy:
@@ -599,6 +634,7 @@ class CleanerPage(BasePage):
         self.result_card.setVisible(False)
         self.banner.setVisible(False)
         self._source_scan_token += 1
+        self._source_scan = None
         self.source_scan_label.setText("")
         self.source_scan_label.setVisible(False)
         self._refresh_preview()
@@ -611,35 +647,41 @@ class CleanerPage(BasePage):
     def paste_image(self) -> None:
         if self._busy:
             return
-        path = save_clipboard_image()
+        path = self.selector.paste_image()
         if path is None:
-            self.banner.show_message("warning", "No image in clipboard", "Copy an image or screenshot first, then press Ctrl+V.")
+            if getattr(self.selector, "last_error", None) is None:
+                self.banner.show_message(
+                    "warning",
+                    "No image in clipboard",
+                    "Copy an image or screenshot first, then press Ctrl+V.",
+                )
             return
-        self.load_file(str(path))
-        self.banner.show_message("success", "Image pasted from clipboard", f"Temporary copy saved as {path.name}.")
+        self.banner.show_message(
+            "success",
+            "Image pasted from clipboard",
+            f"Temporary copy saved as {sanitize_text(path.name, limit=200)}.",
+        )
 
     def dragEnterEvent(self, event) -> None:  # type: ignore[override]
+        if self._busy:
+            return
         mime = event.mimeData()
         if mime is not None and (mime.hasUrls() or mime.hasImage()):
+            self.selector.set_drop_highlight(True)
             event.acceptProposedAction()
             return
         super().dragEnterEvent(event)
 
+    def dragLeaveEvent(self, event) -> None:  # type: ignore[override]
+        self.selector.set_drop_highlight(False)
+        super().dragLeaveEvent(event)
+
     def dropEvent(self, event) -> None:  # type: ignore[override]
-        mime = event.mimeData()
-        if mime is None:
+        self.selector.set_drop_highlight(False)
+        if self._busy:
             return
-        for url in mime.urls():
-            local = url.toLocalFile()
-            if local and Path(local).is_file():
-                self.load_file(local)
-                event.acceptProposedAction()
-                return
-        if mime.hasImage():
-            path = save_clipboard_image()
-            if path is not None:
-                self.load_file(str(path))
-                event.acceptProposedAction()
+        if self.selector.handle_drop(event):
+            event.acceptProposedAction()
 
     # ------------------------------------------------------------------
     def start_clean(self) -> None:
@@ -773,9 +815,24 @@ class CleanerPage(BasePage):
         header = QHBoxLayout()
         header.setSpacing(10)
         header.addWidget(label("CLEANING RESULT", "eyebrow"), 1)
-        header.addWidget(Badge("Success" if removal.success else "Failed",
-                               "CLEAN" if removal.success else "DANGER"))
+        execution_badge = Badge(
+            "CLEANING SUCCEEDED" if removal.success else "CLEANING FAILED",
+            "NEUTRAL" if removal.success else "DANGER",
+        )
+        execution_badge.setToolTip(
+            "Cleaning execution status only. It does not mean the output is "
+            "verified clean; that is shown separately under independent verification."
+        )
+        header.addWidget(execution_badge)
         self.result_body.addLayout(header)
+        self.result_body.addWidget(
+            label(
+                "This shows whether the cleaning run itself completed. Verification "
+                "is a separate, independent result reported below.",
+                "faint",
+                wrap=True,
+            )
+        )
 
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
@@ -853,7 +910,8 @@ class CleanerPage(BasePage):
             for item in verification.remaining_sensitive_tags[:12]:
                 self.result_body.addWidget(
                     label(
-                        f"• [{item.risk_level.value}] {item.tag_name}: {item.value_preview}",
+                        f"• [{item.risk_level.value}] {sanitize_text(item.tag_name, limit=120)}: "
+                        f"{sanitize_text(item.value_preview, limit=300)}",
                         "muted",
                         wrap=True,
                     )

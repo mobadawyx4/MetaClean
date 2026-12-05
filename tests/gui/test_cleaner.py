@@ -38,6 +38,13 @@ def test_cleaner_cleans_and_verifies_independently(
 
     labels = [b.text() for b in page.result_body.parentWidget().findChildren(Badge)]
     assert "VERIFIED CLEAN" in labels
+    assert "CLEANING SUCCEEDED" in labels
+    execution = next(
+        b
+        for b in page.result_body.parentWidget().findChildren(Badge)
+        if b.text() == "CLEANING SUCCEEDED"
+    )
+    assert execution.property("level") == "NEUTRAL"
     assert "INDEPENDENT VERIFICATION" in [
         label.text() for label in page.result_body.parentWidget().findChildren(QLabel)
     ]
@@ -61,6 +68,23 @@ def test_cleaner_confirmation_refusal_prevents_writing(
     assert page.result_card.isVisible() is False
 
 
+def test_cleaner_preview_shows_deterministic_plan(
+    window, qapp, jpeg_with_gps_and_date: Path, temp_dir: Path
+) -> None:
+    from metaclean_gui import services
+
+    window.navigate("cleaner")
+    page = window.pages["cleaner"]
+    page.load_file(str(jpeg_with_gps_and_date))
+    page._source_scan = services.scan_single(str(jpeg_with_gps_and_date), "standard")
+    page._refresh_preview()
+
+    texts = [label.text() for label in page.preview_body.parentWidget().findChildren(QLabel)]
+    assert any("CLEANING PLAN" in text for text in texts)
+    assert any(text.startswith("Remove:") for text in texts)
+    assert any(text.startswith("Preserve:") for text in texts)
+
+
 def test_cleaner_does_not_claim_verified_clean_when_data_remains(
     window, qapp, jpeg_with_gps_and_date: Path, temp_dir: Path
 ) -> None:
@@ -81,4 +105,11 @@ def test_cleaner_does_not_claim_verified_clean_when_data_remains(
     labels = [b.text() for b in page.result_body.parentWidget().findChildren(Badge)]
     assert "VERIFIED CLEAN" not in labels
     assert any("NOT VERIFIED CLEAN" in text for text in labels)
+    assert "CLEANING SUCCEEDED" in labels
+    execution = next(
+        b
+        for b in page.result_body.parentWidget().findChildren(Badge)
+        if b.text() == "CLEANING SUCCEEDED"
+    )
+    assert execution.property("level") == "NEUTRAL"
     assert window.session.files_verified_clean == 0

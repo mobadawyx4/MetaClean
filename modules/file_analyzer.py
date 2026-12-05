@@ -28,7 +28,13 @@ from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image
 
 import config
-from modules.image_validator import check_magic_bytes
+from modules.container_inventory import (
+    ContainerInventory,
+    StructureClass,
+    TrailingKind,
+    inspect_container,
+)
+from modules.image_validator import check_magic_bytes, decode_limits
 
 _FORMAT_EXTENSIONS: Dict[str, set[str]] = {
     "JPEG": {".jpg", ".jpeg", ".jpe", ".jfif"},
@@ -98,6 +104,8 @@ class FileAnalysis:
     end_marker_found: Optional[bool] = None
     trailing_data_bytes: int = 0
     trailing_data_preview: str = ""
+    trailing_data_kind: str = TrailingKind.NONE.value
+    inventory: Optional[ContainerInventory] = None
     structure_notes: List[str] = field(default_factory=list)
     findings: List[FileFinding] = field(default_factory=list)
 
@@ -123,54 +131,6 @@ def _read_head(path: Path, size: int = 64) -> bytes:
             return fh.read(size)
     except OSError:
         return b""
-
-
-def _read_tail(path: Path, size: int = config.STRUCTURE_PROBE_BYTES) -> bytes:
-    try:
-        file_size = path.stat().st_size
-        with open(path, "rb") as fh:
-            fh.seek(max(0, file_size - size))
-            return fh.read(size)
-    except OSError:
-        return b""
-
-
-def _trailing_bytes_jpeg(path: Path, file_size: int) -> Tuple[int, Optional[bool], bytes]:
-    """Returns (trailing_byte_count, eoi_found, trailing_preview)."""
-    tail = _read_tail(path)
-    if not tail:
-        return 0, False, b""
-    index = tail.rfind(b"\xff\xd9")
-    if index < 0:
-        return 0, False, b""
-    trailing = tail[index + 2 :]
-    return len(trailing), True, trailing
-
-
-def _trailing_bytes_png(path: Path, file_size: int) -> Tuple[int, Optional[bool], bytes]:
-    tail = _read_tail(path)
-    index = tail.rfind(b"IEND")
-    if index < 0:
-        return 0, False, b""
-    # IEND chunk = 4-byte length + 4-byte type + 0 data + 4-byte CRC.
-    end = (file_size - len(tail)) + index + 12
-    trailing = file_size - end if file_size > end else 0
-    preview = tail[index + 12 : index + 12 + 16] if trailing else b""
-    return trailing, True, preview
-
-
-def _riff_declared_size(path: Path) -> Optional[int]:
-    head = _read_head(path, 12)
-    if len(head) < 12 or head[0:4] != b"RIFF" or head[8:12] != b"WEBP":
-        return None
-    return struct.unpack("<I", head[4:8])[0] + 8
-
-
-def _bmp_declared_size(path: Path) -> Optional[int]:
-    head = _read_head(path, 26)
-    if len(head) < 26 or head[0:2] != b"BM":
-        return None
-    return struct.unpack("<I", head[2:6])[0]
 
 
 def _parse_png_header(head: bytes) -> Dict[str, Any]:
@@ -272,7 +232,24 @@ class FileAnalyzer:
                 severity="LOW",
             ))
 
+        # Enforce the same configured byte ceiling used by validation before
+        # asking Pillow to decode anything.
+        if analysis.file_size > config.MAX_FILE_SIZE_BYTES:
+            analysis.add(FileFinding(
+                kind=FindingKind.CONFIRMED,
+                code="file_too_large",
+                title="File exceeds the configured size limit",
+                detail=(
+                    f"The file is {analysis.file_size} bytes; the configured limit is "
+                    f"{config.MAX_FILE_SIZE_BYTES}. It was not decoded."
+                ),
+                severity="HIGH",
+            ))
+            return analysis
+
         # ---------------- Pillow-level structure ----------------
+        decode_ctx = decode_limits()
+        decode_ctx.__enter__()
         try:
             with Image.open(path) as img:
                 img.load()
@@ -322,6 +299,8 @@ class FileAnalyzer:
                 detail=f"Pillow raised: {exc}",
                 severity="HIGH",
             ))
+        finally:
+            decode_ctx.__exit__(None, None, None)
 
         # PNG-specific header values are more precise than Pillow's mode.
         if analysis.detected_format == "PNG":
@@ -373,102 +352,137 @@ class FileAnalyzer:
                     severity="LOW",
                 ))
 
-        # ---------------- Trailing data after end marker ----------------
-        trailing = 0
-        eoi: Optional[bool] = None
-        preview = b""
-        if analysis.detected_format == "JPEG":
-            trailing, found, preview = _trailing_bytes_jpeg(path, analysis.file_size)
-            eoi = found
-            analysis.end_marker_found = eoi
-            if trailing:
-                analysis.add(FileFinding(
-                    kind=FindingKind.SUSPICIOUS,
-                    code="trailing_data_jpeg",
-                    title="Data appended after JPEG end-of-image marker",
-                    detail=(
-                        f"{trailing} byte(s) follow the JPEG EOI marker. Appended data can be benign "
-                        "(viewer metadata, container padding) or may hide a second payload. "
-                        "MetaClean does not classify this as malicious by itself."
-                    ),
-                    severity="MEDIUM",
-                    evidence=f"first_bytes_hex={_safe_preview(preview)}",
-                ))
-        elif analysis.detected_format == "PNG":
-            trailing, found, preview = _trailing_bytes_png(path, analysis.file_size)
-            eoi = found
-            analysis.end_marker_found = eoi
-            if trailing:
-                analysis.add(FileFinding(
-                    kind=FindingKind.SUSPICIOUS,
-                    code="trailing_data_png",
-                    title="Data appended after PNG IEND chunk",
-                    detail=(
-                        f"{trailing} byte(s) follow the PNG IEND chunk. PNG decoders normally ignore "
-                        "this data; it may contain hidden content or container padding."
-                    ),
-                    severity="MEDIUM",
-                    evidence=f"first_bytes_hex={_safe_preview(preview)}",
-                ))
-        elif analysis.detected_format == "WEBP":
-            declared = _riff_declared_size(path)
-            if declared is not None:
-                analysis.structure_notes.append(f"RIFF header declares {declared} bytes.")
-                if analysis.file_size >= declared:
-                    analysis.end_marker_found = True
-                if analysis.file_size > declared:
-                    trailing = analysis.file_size - declared
-                    analysis.add(FileFinding(
-                        kind=FindingKind.SUSPICIOUS,
-                        code="trailing_data_webp",
-                        title="Data beyond declared RIFF container size",
-                        detail=f"{trailing} byte(s) exceed the size declared in the RIFF header.",
-                        severity="MEDIUM",
-                        evidence=f"declared_size={declared}, actual_size={analysis.file_size}",
-                    ))
-                elif analysis.file_size < declared:
-                    analysis.add(FileFinding(
-                        kind=FindingKind.SUSPICIOUS,
-                        code="webp_size_mismatch",
-                        title="WEBP file is smaller than declared RIFF size",
-                        detail=(
-                            f"The RIFF header declares {declared} bytes but the file on disk is "
-                            f"{analysis.file_size} bytes; the container is truncated or corrupted."
-                        ),
-                        severity="HIGH",
-                        evidence=f"declared_size={declared}, actual_size={analysis.file_size}",
-                    ))
-        elif analysis.detected_format == "BMP":
-            declared = _bmp_declared_size(path)
-            if declared is not None:
-                analysis.structure_notes.append(f"BMP header declares {declared} bytes.")
-                if analysis.file_size >= declared:
-                    analysis.end_marker_found = True
-                if analysis.file_size > declared:
-                    trailing = analysis.file_size - declared
-                    analysis.add(FileFinding(
-                        kind=FindingKind.SUSPICIOUS,
-                        code="trailing_data_bmp",
-                        title="Data beyond declared BMP file size",
-                        detail=f"{trailing} byte(s) exceed the size declared in the BMP header.",
-                        severity="MEDIUM",
-                        evidence=f"declared_size={declared}, actual_size={analysis.file_size}",
-                    ))
-                elif analysis.file_size < declared:
-                    analysis.add(FileFinding(
-                        kind=FindingKind.SUSPICIOUS,
-                        code="bmp_size_mismatch",
-                        title="BMP file is smaller than declared size",
-                        detail=(
-                            f"The BMP header declares {declared} bytes but the file on disk is "
-                            f"{analysis.file_size} bytes; the container is truncated or corrupted."
-                        ),
-                        severity="HIGH",
-                        evidence=f"declared_size={declared}, actual_size={analysis.file_size}",
-                    ))
+        # ---------------- Container inventory (single source of truth) ----------------
+        inventory = inspect_container(path)
+        analysis.inventory = inventory
+        analysis.trailing_data_bytes = inventory.trailing_bytes
+        analysis.trailing_data_kind = inventory.trailing_kind.value
+        analysis.trailing_data_preview = inventory.trailing_preview_hex
 
-        analysis.trailing_data_bytes = trailing
-        analysis.trailing_data_preview = _safe_preview(preview) if trailing else ""
+        # The legacy ``end_marker_found`` flag means "the logical end of the
+        # container was located".  It is derived from the inventory, not from a
+        # substring search in the tail of the file.
+        type_names = {s.type for s in inventory.structures}
+        if analysis.detected_format == "JPEG":
+            analysis.end_marker_found = "EOI" in type_names
+        elif analysis.detected_format == "PNG":
+            analysis.end_marker_found = "chunk_IEND" in type_names
+        elif analysis.detected_format in ("WEBP", "BMP"):
+            analysis.end_marker_found = (
+                inventory.declared_end is not None
+                and analysis.file_size >= inventory.declared_end
+            )
+
+        if inventory.errors:
+            analysis.structure_notes.extend(inventory.errors)
+            analysis.add(FileFinding(
+                kind=FindingKind.SUSPICIOUS,
+                code="container_inspection_incomplete",
+                title="Container could not be fully inspected",
+                detail=(
+                    "Structural parsing did not complete: "
+                    + " | ".join(inventory.errors[:4])
+                ),
+                severity="MEDIUM",
+                evidence=f"parser={inventory.parser}",
+            ))
+
+        # Size contradictions retain their historical finding codes.
+        truncated = any("truncated" in err.lower() or "ends first" in err.lower()
+                        for err in inventory.errors)
+        if analysis.detected_format == "WEBP" and truncated:
+            analysis.add(FileFinding(
+                kind=FindingKind.SUSPICIOUS,
+                code="webp_size_mismatch",
+                title="WEBP file is smaller than declared RIFF size",
+                detail=(
+                    f"The RIFF container could not be fully read ({inventory.declared_end} "
+                    f"declared bytes, {analysis.file_size} on disk); it is truncated or corrupted."
+                ),
+                severity="HIGH",
+                evidence=f"declared_size={inventory.declared_end}, actual_size={analysis.file_size}",
+            ))
+        elif analysis.detected_format == "BMP" and truncated:
+            analysis.add(FileFinding(
+                kind=FindingKind.SUSPICIOUS,
+                code="bmp_size_mismatch",
+                title="BMP file is smaller than declared size",
+                detail=(
+                    f"The BMP header declares {inventory.declared_end} bytes but the file on "
+                    f"disk is {analysis.file_size} bytes; the container is truncated or corrupted."
+                ),
+                severity="HIGH",
+                evidence=f"declared_size={inventory.declared_end}, actual_size={analysis.file_size}",
+            ))
+
+        if inventory.trailing_bytes:
+            padding = inventory.trailing_kind == TrailingKind.PADDING
+            code_by_format = {
+                "JPEG": "trailing_data_jpeg",
+                "PNG": "trailing_data_png",
+                "WEBP": "trailing_data_webp",
+                "BMP": "trailing_data_bmp",
+                "TIFF": "trailing_data_tiff",
+            }
+            if padding:
+                analysis.add(FileFinding(
+                    kind=FindingKind.INFORMATIONAL,
+                    code="trailing_padding",
+                    title="Permitted padding after container end",
+                    detail=(
+                        f"{inventory.trailing_bytes} padding byte(s) follow the logical end of "
+                        f"the {analysis.detected_format} container. Padding is not metadata."
+                    ),
+                    severity="INFO",
+                    evidence=f"first_bytes_hex={inventory.trailing_preview_hex}",
+                ))
+                analysis.structure_notes.append(
+                    f"{inventory.trailing_bytes} trailing padding byte(s)."
+                )
+            else:
+                analysis.add(FileFinding(
+                    kind=FindingKind.SUSPICIOUS,
+                    code=code_by_format.get(
+                        analysis.detected_format or "", "trailing_data"
+                    ),
+                    title="Data appended after the logical end of the image",
+                    detail=(
+                        f"{inventory.trailing_bytes} byte(s) follow the logical end of the "
+                        f"{analysis.detected_format} container. Appended data can be benign "
+                        "(viewer metadata, padding) or may hide a second payload. MetaClean "
+                        "does not classify this as malicious by itself, but it is outside the "
+                        "image and cannot be verified as clean metadata."
+                    ),
+                    severity="MEDIUM",
+                    evidence=f"first_bytes_hex={inventory.trailing_preview_hex}",
+                ))
+
+        for structure in inventory.unknown_structures:
+            analysis.add(FileFinding(
+                kind=FindingKind.INFORMATIONAL,
+                code="unknown_structure",
+                title="Unrecognised container structure",
+                detail=(
+                    f"{structure.type} at offset {structure.offset} ({structure.size} bytes) "
+                    f"was recorded but not interpreted: {structure.detail or 'unknown purpose'}."
+                ),
+                severity="LOW",
+                evidence=f"offset={structure.offset}",
+            ))
+        for structure in inventory.suspicious_structures:
+            if structure.classification != StructureClass.SUSPICIOUS:
+                continue
+            analysis.add(FileFinding(
+                kind=FindingKind.SUSPICIOUS,
+                code="malformed_structure",
+                title="Malformed or unknown-critical container structure",
+                detail=(
+                    f"{structure.type} at offset {structure.offset} is malformed or not part "
+                    f"of the documented container grammar: {structure.detail}."
+                ),
+                severity="MEDIUM",
+                evidence=f"offset={structure.offset}, size={structure.size}",
+            ))
 
         # ---------------- Metadata value safety / consistency ----------------
         if scan is not None:

@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
+    QGridLayout,
     QHBoxLayout,
+    QLineEdit,
     QVBoxLayout,
     QWidget,
 )
 
 import config
+from modules.presets import Preset, PresetError, PresetStore
 from metaclean_gui import services, settings as settings_mod, theme
-from metaclean_gui.labels import SCAN_MODE_LABELS
+from metaclean_gui.labels import SCAN_MODE_LABELS, category_label
 from metaclean_gui.pages.base import BasePage
-from metaclean_gui.util import label, themed_button, themed_icon_label
+from metaclean_gui.util import ask_confirm, label, themed_button, themed_icon_label
 from metaclean_gui.widgets.cards import (
     Banner,
     Card,
@@ -34,6 +39,7 @@ class SettingsPage(BasePage):
     subtitle = "Appearance, defaults and local runtime information"
 
     theme_changed = Signal(str)
+    presets_changed = Signal()
 
     def __init__(
         self,
@@ -134,6 +140,72 @@ class SettingsPage(BasePage):
         )
         self.add(location)
 
+        presets = Card(tone="alt")
+        presets.body.addWidget(label("NAMED CLEANING PRESETS", "eyebrow"))
+        presets.body.addWidget(
+            label(
+                "Presets are local, versioned JSON. Imported files are validated and can "
+                "never execute code or replace a built-in profile.",
+                "faint",
+                wrap=True,
+            )
+        )
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(8)
+        preset_row.addWidget(label("Saved preset", "muted"))
+        self.preset_combo = QComboBox()
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_selected)
+        preset_row.addWidget(self.preset_combo, 1)
+        self.preset_delete_button = themed_button(
+            "Delete", "trash", role="muted", size=14, variant="ghost"
+        )
+        self.preset_delete_button.clicked.connect(self._delete_preset)
+        preset_row.addWidget(self.preset_delete_button)
+        presets.add_layout(preset_row)
+
+        self.preset_name_edit = QLineEdit()
+        self.preset_name_edit.setPlaceholderText("Preset name (required)")
+        presets.add(self.preset_name_edit)
+        self.preset_description_edit = QLineEdit()
+        self.preset_description_edit.setPlaceholderText("Description (optional)")
+        presets.add(self.preset_description_edit)
+
+        preset_grid = QGridLayout()
+        preset_grid.setContentsMargins(0, 0, 0, 0)
+        preset_grid.setHorizontalSpacing(14)
+        preset_grid.setVerticalSpacing(5)
+        self._preset_boxes = {}
+        for index, key in enumerate(services.categories_for_display()):
+            box = QCheckBox(category_label(key))
+            box.setToolTip(str(config.METADATA_CATEGORIES.get(key, {}).get("description", "")))
+            self._preset_boxes[key] = box
+            preset_grid.addWidget(box, index // 2, index % 2)
+        presets.add_layout(preset_grid)
+
+        preset_actions = QHBoxLayout()
+        preset_actions.setSpacing(8)
+        self.preset_save_button = themed_button(
+            "Save preset", "check", role="text", size=14
+        )
+        self.preset_save_button.clicked.connect(self._save_preset)
+        preset_actions.addWidget(self.preset_save_button)
+        self.preset_import_button = themed_button(
+            "Import…", "folder", role="text", size=14, variant="ghost"
+        )
+        self.preset_import_button.clicked.connect(self._import_presets)
+        preset_actions.addWidget(self.preset_import_button)
+        self.preset_export_button = themed_button(
+            "Export…", "download", role="text", size=14, variant="ghost"
+        )
+        self.preset_export_button.clicked.connect(self._export_presets)
+        preset_actions.addWidget(self.preset_export_button)
+        preset_actions.addStretch(1)
+        presets.add_layout(preset_actions)
+        self.preset_status = label("", "faint", wrap=True)
+        presets.add(self.preset_status)
+        self.add(presets)
+        self._refresh_presets()
+
         report_privacy = Card()
         report_privacy.body.addWidget(label("REPORT PRIVACY", "eyebrow"))
         report_privacy.body.addWidget(
@@ -194,6 +266,146 @@ class SettingsPage(BasePage):
         self.add(privacy)
         self.add_stretch(1)
         self._set_busy(False)
+
+    # ------------------------------------------------------------------
+    # Named presets
+    # ------------------------------------------------------------------
+    def _store(self) -> PresetStore:
+        store = PresetStore()
+        store.load()
+        return store
+
+    def _refresh_presets(self) -> None:
+        if not hasattr(self, "preset_combo"):
+            return
+        current = self.preset_combo.currentData()
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.clear()
+        self.preset_combo.addItem("New preset…", None)
+        try:
+            store = self._store()
+            if store.load_error:
+                self.preset_status.setText(store.load_error)
+            for preset in store.list():
+                self.preset_combo.addItem(preset.name, preset.name)
+        except Exception as exc:
+            self.preset_status.setText(f"Could not load presets: {exc}")
+        index = self.preset_combo.findData(current)
+        self.preset_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.preset_combo.blockSignals(False)
+        self._on_preset_selected()
+
+    def _on_preset_selected(self) -> None:
+        name = self.preset_combo.currentData()
+        if not name:
+            for box in getattr(self, "_preset_boxes", {}).values():
+                box.setChecked(False)
+            self.preset_name_edit.clear()
+            self.preset_description_edit.clear()
+            self.preset_delete_button.setEnabled(False)
+            return
+        try:
+            preset = self._store().get(str(name))
+        except Exception as exc:
+            self.preset_status.setText(str(exc))
+            return
+        if preset is None:
+            self.preset_delete_button.setEnabled(False)
+            return
+        self.preset_name_edit.setText(preset.name)
+        self.preset_description_edit.setText(preset.description)
+        for key, box in self._preset_boxes.items():
+            box.setChecked(key in preset.categories)
+        self.preset_delete_button.setEnabled(True)
+
+    def _selected_preset_categories(self) -> list[str]:
+        categories = [key for key, box in self._preset_boxes.items() if box.isChecked()]
+        if len(categories) == len(self._preset_boxes):
+            return ["all"]
+        return categories
+
+    def _save_preset(self) -> None:
+        name = self.preset_name_edit.text().strip()
+        categories = self._selected_preset_categories()
+        try:
+            store = self._store()
+            store.save(
+                Preset(
+                    name=name,
+                    categories=categories,
+                    description=self.preset_description_edit.text().strip(),
+                )
+            )
+        except PresetError as exc:
+            self.preset_status.setText(f"Preset not saved: {exc}")
+            return
+        except Exception as exc:
+            self.preset_status.setText(f"Preset not saved: {exc}")
+            return
+        self.preset_status.setText(
+            f"Saved preset '{name}' ({', '.join(categories)})."
+        )
+        self._refresh_presets()
+        self.presets_changed.emit()
+
+    def _delete_preset(self) -> None:
+        name = self.preset_combo.currentData()
+        if not name:
+            return
+        if not ask_confirm(
+            self,
+            "Delete preset",
+            f"Delete the local preset “{name}”?",
+            confirm_text="Delete",
+            danger=True,
+        ):
+            return
+        try:
+            self._store().delete(str(name))
+        except Exception as exc:
+            self.preset_status.setText(f"Preset not deleted: {exc}")
+            return
+        self.preset_status.setText(f"Deleted preset '{name}'.")
+        self._refresh_presets()
+        self.presets_changed.emit()
+
+    def _import_presets(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import presets", "", "JSON files (*.json);;All files (*)"
+        )
+        if not path:
+            return
+        try:
+            imported = self._store().import_file(Path(path), overwrite=True)
+        except PresetError as exc:
+            self.preset_status.setText(f"Import rejected: {exc}")
+            return
+        except Exception as exc:
+            self.preset_status.setText(f"Import failed: {exc}")
+            return
+        self.preset_status.setText(
+            "Imported: " + ", ".join(preset.name for preset in imported)
+        )
+        self._refresh_presets()
+        self.presets_changed.emit()
+
+    def _export_presets(self) -> None:
+        name = self.preset_combo.currentData()
+        target = name if name else "*"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export presets", "metaclean-presets.json", "JSON files (*.json)"
+        )
+        if not path:
+            return
+        try:
+            saved = self._store().export(str(target), Path(path))
+        except PresetError as exc:
+            self.preset_status.setText(f"Export failed: {exc}")
+            return
+        except Exception as exc:
+            self.preset_status.setText(f"Export failed: {exc}")
+            return
+        self.preset_status.setText(f"Presets exported to {saved}.")
 
     # ------------------------------------------------------------------
     def _on_theme_changed(self) -> None:

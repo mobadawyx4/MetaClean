@@ -10,13 +10,31 @@ import errno
 import os
 import shutil
 import stat
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO, List, Optional, Tuple
+from typing import BinaryIO, Iterator, List, Optional, Tuple
 
 from PIL import Image
 
 import config
+
+
+@contextmanager
+def decode_limits(max_pixels: Optional[int] = None) -> Iterator[None]:
+    """Applies MetaClean's configured decode ceiling for every Pillow decode.
+
+    ``Image.MAX_IMAGE_PIXELS`` is a process-global, so it must be restored
+    afterwards.  Centralising the policy keeps validation, analysis and
+    verification subject to the same decompression-bomb bound.
+    """
+    limit = config.MAX_IMAGE_PIXELS if max_pixels is None else max_pixels
+    original = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = limit
+    try:
+        yield
+    finally:
+        Image.MAX_IMAGE_PIXELS = original
 
 
 class ImageValidationError(Exception):
@@ -350,44 +368,40 @@ def validate_image(
     res.format_name = canonical_fmt
 
     # 4. Decoding and integrity check with Pillow
-    orig_max_pixels = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = max_pixels
+    with decode_limits(max_pixels):
+        try:
+            # First pass: verify integrity through a non-following descriptor.
+            with _open_readonly(resolved_path) as handle:
+                with Image.open(handle) as img:
+                    img.verify()
 
-    try:
-        # First pass: verify integrity through a non-following descriptor.
-        with _open_readonly(resolved_path) as handle:
-            with Image.open(handle) as img:
-                img.verify()
+            # Second pass: read metadata, dimensions, channels, animation.
+            with _open_readonly(resolved_path) as handle:
+                with Image.open(handle) as img:
+                    res.dimensions = img.size
+                    total_pixels = img.size[0] * img.size[1]
+                    if total_pixels > max_pixels:
+                        res.errors.append(
+                            f"Image dimensions {img.size} exceed pixel limit ({total_pixels} > {max_pixels})."
+                        )
+                        return res
 
-        # Second pass: read metadata, dimensions, channels, animation.
-        with _open_readonly(resolved_path) as handle:
-            with Image.open(handle) as img:
-                res.dimensions = img.size
-                total_pixels = img.size[0] * img.size[1]
-                if total_pixels > max_pixels:
-                    res.errors.append(
-                        f"Image dimensions {img.size} exceed pixel limit ({total_pixels} > {max_pixels})."
-                    )
-                    return res
+                    # Detect transparency
+                    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                        res.has_transparency = True
 
-                # Detect transparency
-                if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
-                    res.has_transparency = True
+                    # Detect animation
+                    is_anim = getattr(img, "is_animated", False)
+                    res.is_animated = bool(is_anim)
+                    res.n_frames = getattr(img, "n_frames", 1)
 
-                # Detect animation
-                is_anim = getattr(img, "is_animated", False)
-                res.is_animated = bool(is_anim)
-                res.n_frames = getattr(img, "n_frames", 1)
+                    res.is_valid = True
 
-                res.is_valid = True
-
-    except ImageValidationError as e:
-        res.errors.append(str(e))
-    except Image.DecompressionBombError as e:
-        res.errors.append(f"Decompression bomb detected: {e}")
-    except (OSError, SyntaxError, ValueError) as e:
-        res.errors.append(f"Image decoding failed or corrupted image structure: {e}")
-    finally:
-        Image.MAX_IMAGE_PIXELS = orig_max_pixels
+        except ImageValidationError as e:
+            res.errors.append(str(e))
+        except Image.DecompressionBombError as e:
+            res.errors.append(f"Decompression bomb detected: {e}")
+        except (OSError, SyntaxError, ValueError) as e:
+            res.errors.append(f"Image decoding failed or corrupted image structure: {e}")
 
     return res

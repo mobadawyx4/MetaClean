@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from modules.batch_queue import BatchQueue, BatchQueueError, default_queue_path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QColor, QFont
@@ -138,6 +141,8 @@ class BatchPage(BasePage):
         self._custom_boxes: Dict[str, QCheckBox] = {}
         self._report_manual = False
         self._ready = False
+        self._cancel_event: Optional[threading.Event] = None
+        self._queue: Optional[BatchQueue] = None
 
         self.toolbar = self._build_toolbar()
         self.add(self.toolbar)
@@ -242,6 +247,7 @@ class BatchPage(BasePage):
         self.recursive_check.toggled.connect(self._on_job_option_changed)
         self.skip_duplicates_check.toggled.connect(self._on_job_option_changed)
         self.follow_symlinks_check.toggled.connect(self._on_job_option_changed)
+        self.resume_check.toggled.connect(self._on_job_option_changed)
         self.max_files_spin.valueChanged.connect(self._on_job_option_changed)
         self._ready = True
 
@@ -252,6 +258,13 @@ class BatchPage(BasePage):
         top.setSpacing(10)
         top.addWidget(label("BATCH JOB", "eyebrow"))
         top.addStretch(1)
+        self.cancel_button = themed_button(
+            "Cancel batch", "close", role="muted", size=15, variant="ghost"
+        )
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setVisible(False)
+        self.cancel_button.clicked.connect(self.cancel_batch)
+        top.addWidget(self.cancel_button)
         self.start_button = themed_button(
             "Start batch", "batch", role="onPrimary", size=16, variant="primary"
         )
@@ -293,6 +306,13 @@ class BatchPage(BasePage):
         mode_row.addWidget(self.follow_symlinks_check)
         mode_row.addStretch(1)
         card.add_layout(mode_row)
+
+        self.resume_check = QCheckBox("Resume completed files (local queue)")
+        self.resume_check.setToolTip(
+            "Skips files whose current path, size and modification time already completed. "
+            f"The local queue is stored at {default_queue_path()}. No metadata is stored."
+        )
+        card.add(self.resume_check)
 
         options_row = QHBoxLayout()
         options_row.setSpacing(10)
@@ -383,6 +403,20 @@ class BatchPage(BasePage):
     def _on_job_option_changed(self, *_args) -> None:
         self._invalidate_results("Batch options changed. Run a new batch to refresh results.")
 
+    def refresh_profiles(self) -> None:
+        """Rebuilds the profile list after presets were added or removed."""
+        current = self.profile_combo.currentData()
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        for key, name in services.profile_choices():
+            self.profile_combo.addItem(name, key)
+        index = self.profile_combo.findData(current)
+        if index < 0:
+            index = self.profile_combo.findData("maximum")
+        self.profile_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.profile_combo.blockSignals(False)
+        self._refresh_profile()
+
     def _refresh_profile(self) -> None:
         scan_only = self.scan_only_check.isChecked()
         self.custom_card.setVisible(
@@ -422,6 +456,10 @@ class BatchPage(BasePage):
         self.recursive_check.setEnabled(not busy)
         self.skip_duplicates_check.setEnabled(not busy)
         self.follow_symlinks_check.setEnabled(not busy)
+        self.resume_check.setEnabled(not busy)
+        self.cancel_button.setVisible(busy)
+        self.cancel_button.setEnabled(busy)
+        self.cancel_button.setText("Cancel batch")
         self.profile_combo.setEnabled(not busy and not self.scan_only_check.isChecked())
         self.max_files_spin.setEnabled(not busy)
         for box in self._custom_boxes.values():
@@ -558,6 +596,20 @@ class BatchPage(BasePage):
             if not confirmed:
                 return
 
+        queue = None
+        if self.resume_check.isChecked():
+            try:
+                queue = BatchQueue().load()
+            except BatchQueueError as exc:
+                self.banner.show_message(
+                    "error",
+                    "Queue cannot be read",
+                    f"{exc} Delete the queue file or disable resume to start a new batch.",
+                )
+                return
+        self._queue = queue
+        self._cancel_event = threading.Event()
+
         if not self.controller.begin("Starting batch…"):
             return
         self.banner.setVisible(False)
@@ -590,6 +642,8 @@ class BatchPage(BasePage):
                 max_files=max_files,
                 progress=progress,
                 file_progress=file_progress,
+                cancel_event=self._cancel_event,
+                queue=self._queue,
             )
 
         self.runner = TaskRunner(work, self)
@@ -598,6 +652,15 @@ class BatchPage(BasePage):
         self.runner.finished.connect(self._on_finished)
         self.runner.failed.connect(self._on_failed)
         self.runner.start()
+
+    def cancel_batch(self) -> None:
+        """Requests cooperative cancellation at the next safe checkpoint."""
+        if not self._busy or self._cancel_event is None:
+            return
+        self._cancel_event.set()
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.setText("Cancelling after current file…")
+        self.progress_label.setText("Cancellation requested. Finishing the current file safely…")
 
     def _on_progress(self, current: int, total: int, message: str) -> None:
         self.controller.update(current, total, message)
@@ -617,7 +680,15 @@ class BatchPage(BasePage):
         self._set_busy(False)
         self.progress_card.setVisible(False)
         self._render_summary(summary)
-        if summary.failure_count:
+        if summary.cancelled:
+            self.controller.end("Batch cancelled", "warning")
+            self.banner.show_message(
+                "warning",
+                "Batch cancelled safely",
+                f"{summary.processed_count} file(s) completed before cancellation; "
+                f"{summary.cancelled_count} were not started. Completed results were kept.",
+            )
+        elif summary.failure_count:
             self.controller.end(f"Batch finished with {summary.failure_count} failure(s)", "warning")
             self.banner.show_message(
                 "warning",
@@ -626,7 +697,11 @@ class BatchPage(BasePage):
             )
         else:
             self.controller.end("Batch finished", "success")
-            skipped = summary.skipped_duplicates + summary.skipped_symlinks
+            skipped = (
+                summary.skipped_duplicates
+                + summary.skipped_symlinks
+                + summary.skipped_queue
+            )
             suffix = f" · {skipped} skipped" if skipped else ""
             self.banner.show_message(
                 "success",
@@ -661,8 +736,9 @@ class BatchPage(BasePage):
             ("Failed", str(summary.failure_count), "isolated failures", "alert"),
             (
                 "Skipped",
-                str(summary.skipped_duplicates + summary.skipped_symlinks),
-                f"duplicates {summary.skipped_duplicates} · symlinks {summary.skipped_symlinks}",
+                str(summary.skipped_duplicates + summary.skipped_symlinks + summary.skipped_queue),
+                f"duplicates {summary.skipped_duplicates} · symlinks {summary.skipped_symlinks}"
+                + (f" · queue {summary.skipped_queue}" if summary.skipped_queue else ""),
                 "filter",
             ),
             ("Verified clean", str(summary.verified_clean_count), "exact outcome", "shield"),
@@ -682,7 +758,9 @@ class BatchPage(BasePage):
                 f"Scanned tags: {summary.total_tags} "
                 f"(sensitive: {summary.total_sensitive_tags}) · "
                 f"Skipped symlinks: {summary.skipped_symlinks} · "
-                f"Skipped duplicates: {summary.skipped_duplicates}",
+                f"Skipped duplicates: {summary.skipped_duplicates} · "
+                f"Skipped by queue: {summary.skipped_queue} · "
+                f"Cancelled before start: {summary.cancelled_count}",
                 "muted",
                 wrap=True,
             )

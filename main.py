@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -28,13 +30,26 @@ if hasattr(sys.stdout, "reconfigure"):
         pass
 
 import config
+from modules.audit_manifest import build_manifest, write_manifest
+from modules.batch_correlation import correlate, render_correlation_text
 from modules.batch_processor import BatchFileResult, BatchProcessor, BatchSummary
+from modules.batch_queue import BatchQueue, BatchQueueError, default_queue_path
+from modules.safe_display import sanitize_text
+from modules.cleaning_plan import (
+    PlanError,
+    build_cleaning_plan,
+    load_plan,
+    render_plan_text,
+    save_plan,
+)
+from modules.presets import PresetError, PresetStore
 from modules.metadata_remover import MetadataRemover, RemovalResult, validate_categories
 from modules.metadata_scanner import MetadataScanner, ScanResult
 from modules.metadata_verifier import (
     MetadataVerifier,
     VerificationOutcome,
     VerificationReport,
+    VerificationState,
     VerificationStatus,
 )
 from modules.privacy_analyzer import RiskLevel, RuleBasedPrivacyAnalyzer
@@ -156,6 +171,18 @@ def format_status_badge(status: VerificationStatus | str) -> str:
     return f"{Colors.RED}{Colors.BOLD}FAIL{Colors.RESET}"
 
 
+def format_state_badge(state: VerificationState | str) -> str:
+    """Formats a colored badge for the three-state verification model."""
+    s = (getattr(state, "value", str(state)) or "").upper()
+    if "." in s:
+        s = s.split(".")[-1]
+    if s == "CLEAN":
+        return f"{Colors.GREEN}{Colors.BOLD}CLEAN{Colors.RESET}"
+    if s in ("RESIDUAL_RISK", "RESIDUAL RISK"):
+        return f"{Colors.YELLOW}{Colors.BOLD}RESIDUAL RISK{Colors.RESET}"
+    return f"{Colors.MAGENTA}{Colors.BOLD}UNVERIFIED{Colors.RESET}"
+
+
 def format_outcome_badge(outcome: VerificationOutcome | str) -> str:
     """Formats a colored badge for the explicit verification outcome."""
     s = (getattr(outcome, "value", str(outcome)) or "").upper()
@@ -228,6 +255,22 @@ def _scan_mode(args: argparse.Namespace) -> str:
     return "standard"
 
 
+def _load_named_preset(name: str):
+    """Loads one local preset, returning ``(preset, error_message)``."""
+    try:
+        store = PresetStore()
+        preset = store.get(name)
+        if store.load_error:
+            return None, store.load_error
+    except (PresetError, OSError) as exc:
+        return None, f"Could not load presets: {exc}"
+    if preset is None:
+        return None, (
+            f"No preset named '{name}'. Use 'metaclean preset list' to see saved presets."
+        )
+    return preset, None
+
+
 def _redact_requested(args: argparse.Namespace) -> bool:
     return bool(getattr(args, "redact", True))
 
@@ -297,10 +340,14 @@ def _print_privacy_summary(scan: ScanResult, args: argparse.Namespace) -> None:
         out(f"\n  {format_risk_badge(level)} Findings ({len(items)}):")
         shown = items if limit is None else items[:limit]
         for item in shown:
-            out(f"    • {Colors.BOLD}{item.tag_name}{Colors.RESET} ({item.category}): {item.value_preview}")
-            out(f"      {Colors.DIM}{item.explanation}{Colors.RESET}")
+            out(
+                f"    • {Colors.BOLD}{sanitize_text(item.tag_name, limit=120)}{Colors.RESET} "
+                f"({sanitize_text(item.category, limit=40)}): "
+                f"{sanitize_text(item.value_preview, limit=300)}"
+            )
+            out(f"      {Colors.DIM}{sanitize_text(item.explanation, limit=800)}{Colors.RESET}")
             if _VERBOSE and item.recommendation:
-                out(f"      {Colors.DIM}Action: {item.recommendation}{Colors.RESET}")
+                out(f"      {Colors.DIM}Action: {sanitize_text(item.recommendation, limit=800)}{Colors.RESET}")
         if limit is not None and len(items) > limit:
             out(f"    {Colors.DIM}... and {len(items) - limit} more (use --detailed){Colors.RESET}")
 
@@ -340,7 +387,11 @@ def _print_file_analysis(scan: ScanResult) -> None:
                 "SUSPICIOUS": Colors.MAGENTA,
                 "INFORMATIONAL": Colors.CYAN,
             }.get(finding.kind.value, Colors.WHITE)
-            out(f"    {color}[{finding.kind.value}]{Colors.RESET} {finding.title}: {finding.detail}")
+            out(
+                f"    {color}[{finding.kind.value}]{Colors.RESET} "
+                f"{sanitize_text(finding.title, limit=200)}: "
+                f"{sanitize_text(finding.detail, limit=500)}"
+            )
     else:
         out(f"  {Colors.GREEN}No structural inconsistencies detected.{Colors.RESET}")
 
@@ -364,7 +415,11 @@ def _print_comparison(comparison: Any) -> None:
     )
     if comparison.sensitive_remaining and _VERBOSE:
         for item in comparison.sensitive_remaining[:10]:
-            out(f"    • {item.tag_name} [{item.risk_level.value}]: {item.value_preview}")
+            out(
+                f"    • {sanitize_text(item.tag_name, limit=120)} "
+                f"[{item.risk_level.value}]: "
+                f"{sanitize_text(item.value_preview, limit=300)}"
+            )
 
 
 def _outcome_exit_code(outcome: VerificationOutcome | str) -> int:
@@ -372,6 +427,21 @@ def _outcome_exit_code(outcome: VerificationOutcome | str) -> int:
     if value == VerificationOutcome.VERIFIED_CLEAN.value:
         return config.EXIT_SUCCESS
     if value == VerificationOutcome.PARTIALLY_CLEANED.value:
+        return config.EXIT_WARNING
+    return config.EXIT_FAIL
+
+
+def _verification_exit_code(report: VerificationReport) -> int:
+    """Maps the three-state verification model to a stable CLI exit code.
+
+    CLEAN -> 0, RESIDUAL RISK -> 1, UNVERIFIED -> 2.  This is intentionally
+    stricter than the legacy outcome mapping: an unverified file is a failure,
+    not a warning.
+    """
+    state = report.verification_state
+    if state == VerificationState.CLEAN:
+        return config.EXIT_SUCCESS
+    if state == VerificationState.RESIDUAL_RISK:
         return config.EXIT_WARNING
     return config.EXIT_FAIL
 
@@ -384,7 +454,7 @@ def handle_scan(args: argparse.Namespace) -> int:
     print_banner()
     image_path = Path(args.image)
     mode = _scan_mode(args)
-    out(f"\n{Colors.BOLD}Target File:{Colors.RESET} {image_path}")
+    out(f"\n{Colors.BOLD}Target File:{Colors.RESET} {sanitize_text(image_path, limit=500)}")
     out(f"{Colors.BOLD}Scan Mode:{Colors.RESET} {mode}")
 
     scanner = MetadataScanner()
@@ -435,11 +505,15 @@ def handle_scan(args: argparse.Namespace) -> int:
 
         max_display = len(summary.tags) if getattr(args, "detailed", False) else min(15, len(summary.tags))
         for i, tag in enumerate(summary.tags[:max_display]):
-            val_str = str(tag.display_value if tag.display_value is not None else tag.value).strip()
+            val_str = sanitize_text(
+                tag.display_value if tag.display_value is not None else tag.value,
+                limit=80 if not getattr(args, "detailed", False) else 1000,
+                preserve_newlines=False,
+            ).strip()
             if len(val_str) > 80 and not getattr(args, "detailed", False):
                 val_str = val_str[:77] + "..."
             branch = "\\--" if i == len(summary.tags[:max_display]) - 1 and len(summary.tags) <= max_display else "|--"
-            out(f"      {Colors.DIM}{branch}{Colors.RESET} {Colors.CYAN}{tag.name}{Colors.RESET}: {val_str}")
+            out(f"      {Colors.DIM}{branch}{Colors.RESET} {Colors.CYAN}{sanitize_text(tag.name, limit=120)}{Colors.RESET}: {val_str}")
         if len(summary.tags) > max_display:
             out(f"      {Colors.DIM}\\-- ... and {len(summary.tags) - max_display} more tags "
                 f"(use --detailed){Colors.RESET}")
@@ -460,11 +534,11 @@ def handle_scan(args: argparse.Namespace) -> int:
     if scan.warnings:
         out(f"\n{Colors.YELLOW}{Colors.BOLD}Scanner Warnings:{Colors.RESET}")
         for warning in scan.warnings:
-            out(f"  ! {warning}")
+            out(f"  ! {sanitize_text(warning, limit=500)}")
     if scan.limitations:
         out(f"\n{Colors.YELLOW}{Colors.BOLD}Inspection Limitations:{Colors.RESET}")
         for limitation in scan.limitations:
-            out(f"  ! {limitation}")
+            out(f"  ! {sanitize_text(limitation, limit=500)}")
     if scan.uninspected_categories and _VERBOSE:
         out(f"\n{Colors.DIM}Not exhaustively inspected: {', '.join(scan.uninspected_categories)}{Colors.RESET}")
 
@@ -482,7 +556,7 @@ def handle_scan(args: argparse.Namespace) -> int:
         else:
             saved = export_report(report_path, fmt, scan=scan, redact=redact)
             mode_note = "REDACTED" if redact else "UNREDACTED"
-            out(f"\n{Colors.GREEN}{fmt.upper()} scan report ({mode_note}) written to: {saved}{Colors.RESET}")
+            out(f"\n{Colors.GREEN}{fmt.upper()} scan report ({mode_note}) written to: {sanitize_text(saved, limit=500)}{Colors.RESET}")
 
     pr = scan.privacy_report
     if getattr(args, "fail_on_risk", False) and pr and pr.overall_risk.priority >= RiskLevel.HIGH.priority:
@@ -501,18 +575,38 @@ def handle_clean(args: argparse.Namespace) -> int:
         in_path.parent / f"{in_path.stem}_clean{in_path.suffix}"
     )
 
-    out(f"\n{Colors.BOLD}Input File:{Colors.RESET}  {in_path}")
-    out(f"{Colors.BOLD}Output File:{Colors.RESET} {out_path}")
+    if not in_path.exists() or not in_path.is_file():
+        err(f"{Colors.RED}[ERROR] Input image does not exist or is not a file: {sanitize_text(in_path, limit=500)}{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+
+    out(f"\n{Colors.BOLD}Input File:{Colors.RESET}  {sanitize_text(in_path, limit=500)}")
+    out(f"{Colors.BOLD}Output File:{Colors.RESET} {sanitize_text(out_path, limit=500)}")
 
     if out_path.exists() and not getattr(args, "yes", False):
-        if not confirm_prompt(f"Output file '{out_path.name}' already exists. Overwrite?"):
+        if not confirm_prompt(f"Output file '{sanitize_text(out_path.name, limit=300)}' already exists. Overwrite?"):
             out("Operation cancelled.")
             return config.EXIT_USAGE_ERROR
 
     profile_name = getattr(args, "profile", None)
+    preset_name = getattr(args, "preset", None)
     raw_cats = getattr(args, "remove", None)
+    if profile_name and preset_name:
+        err(f"{Colors.RED}[ERROR] --profile and --preset are mutually exclusive.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
 
-    if profile_name:
+    if preset_name:
+        preset, preset_error = _load_named_preset(preset_name)
+        if preset is None:
+            err(f"{Colors.RED}[ERROR] {preset_error}{Colors.RESET}")
+            return config.EXIT_USAGE_ERROR
+        valid_cats = list(preset.categories)
+        profile_name = None
+        out(f"\n{Colors.BOLD}Preset:{Colors.RESET} {preset.name}")
+        if preset.description:
+            out(f"  {Colors.DIM}{preset.description}{Colors.RESET}")
+        out(f"  Categories: {', '.join(valid_cats)}")
+        invalid_cats = []
+    elif profile_name:
         profile_obj = get_profile(profile_name)
         if profile_obj is None:
             err(f"{Colors.RED}[ERROR] Unknown profile '{profile_name}'. "
@@ -547,12 +641,37 @@ def handle_clean(args: argparse.Namespace) -> int:
         out(f"{Colors.YELLOW}[WARNING] Selective removal active. "
             f"Unselected categories may retain identifying information!{Colors.RESET}")
 
+    # ------------------------------------------------------------------
+    # Deterministic plan (shared by preview and execution).
+    # ------------------------------------------------------------------
+    plan = build_cleaning_plan(
+        in_path,
+        categories=valid_cats,
+        output_path=out_path,
+        scan_mode=_scan_mode(args),
+    )
+    if getattr(args, "dry_run", False):
+        # The plan is the entire purpose of a dry run, so it is printed even in
+        # quiet mode.
+        print(render_plan_text(plan))
+        print(f"\nDry run: no file was created or modified.")
+        return config.EXIT_SUCCESS
+
+    # The plan describes a specific source version.  Refuse to execute it if
+    # the source changed between preview and execution.
+    if not plan.is_source_current():
+        err(
+            f"{Colors.RED}[ERROR] The source file changed after the cleaning plan was built. "
+            f"Re-run the command so the plan matches the current file.{Colors.RESET}"
+        )
+        return config.EXIT_USAGE_ERROR
+
     remover = MetadataRemover()
     out(f"\n{Colors.CYAN}Sanitizing image metadata...{Colors.RESET}")
     removal = remover.clean(
         input_path=in_path,
         output_path=out_path,
-        categories=valid_cats,
+        categories=plan.resolved_categories or valid_cats,
         overwrite_output=True,
         profile=profile_name,
     )
@@ -560,7 +679,7 @@ def handle_clean(args: argparse.Namespace) -> int:
     if not removal.success:
         err(f"\n{Colors.RED}{Colors.BOLD}[FAILED] Metadata removal encountered errors:{Colors.RESET}")
         for error in removal.errors:
-            err(f"  • {error}")
+            err(f"  • {sanitize_text(error, limit=800)}")
         return config.EXIT_FAIL
 
     out(f"{Colors.GREEN}Action: Metadata removal completed successfully.{Colors.RESET}")
@@ -568,16 +687,16 @@ def handle_clean(args: argparse.Namespace) -> int:
     out(f"  • Output validated: {'yes' if removal.output_validated else 'no'}")
     if removal.tags_updated_count is not None:
         out(f"  • Tags updated: {removal.tags_updated_count}")
-    out(f"  • Cleaned file: {out_path} ({removal.cleaned_size:,} bytes, "
+    out(f"  • Cleaned file: {sanitize_text(out_path, limit=500)} ({removal.cleaned_size:,} bytes, "
         f"{removal.bytes_saved:,} bytes stripped)")
     for warning in removal.warnings:
-        out(f"  {Colors.YELLOW}! {warning}{Colors.RESET}")
+        out(f"  {Colors.YELLOW}! {sanitize_text(warning, limit=500)}{Colors.RESET}")
 
     out(f"\n{Colors.CYAN}Executing independent verification of the cleaned image...{Colors.RESET}")
     verifier = MetadataVerifier()
     verification = verifier.verify(
         image_path=out_path,
-        targeted_categories=valid_cats,
+        targeted_categories=plan.resolved_categories or valid_cats,
         original_image_path=in_path,
         profile=profile_name,
         scan_mode=_scan_mode(args),
@@ -596,17 +715,28 @@ def handle_clean(args: argparse.Namespace) -> int:
         out(f"\n{Colors.YELLOW}{Colors.BOLD}Remaining Sensitive Tags "
             f"({len(verification.remaining_sensitive_tags)}):{Colors.RESET}")
         for item in verification.remaining_sensitive_tags[:15]:
-            out(f"  • [{item.risk_level.value}] {item.tag_name}: {item.value_preview}")
+            out(f"  • [{item.risk_level.value}] {sanitize_text(item.tag_name, limit=120)}: {sanitize_text(item.value_preview, limit=300)}")
 
-    out(f"\n{Colors.BOLD}Final Outcome:{Colors.RESET} {format_outcome_badge(verification.outcome)}")
-    out(f"  Legacy status: {format_status_badge(verification.status)}")
-    out(f"  {verification.outcome_reason}")
+    out(f"\n{Colors.BOLD}Verification State:{Colors.RESET} "
+        f"{format_state_badge(verification.verification_state)}")
+    out(f"  {sanitize_text(verification.state_reason, limit=800)}")
+    out(f"  Legacy outcome: {format_outcome_badge(verification.outcome)} "
+        f"(status {format_status_badge(verification.status)})")
+    out(f"  {sanitize_text(verification.outcome_reason, limit=800)}")
+    for reason in verification.residual_reasons:
+        out(f"  {Colors.YELLOW}! {sanitize_text(reason, limit=800)}{Colors.RESET}")
+    for note in verification.informational_notes:
+        verbose(f"  i {note}")
+    if verification.pixel_comparison is not None:
+        pc = verification.pixel_comparison
+        out(f"  Pixel integrity: {pc.status.value} — {sanitize_text(pc.reason, limit=500)}")
     if _VERBOSE:
-        out(f"  {Colors.DIM}{verification.summary_message}{Colors.RESET}")
+        out(f"  {Colors.DIM}{sanitize_text(verification.summary_message, limit=800)}{Colors.RESET}")
     for limitation in verification.limitations:
-        verbose(f"  ! {limitation}")
+        verbose(f"  ! {sanitize_text(limitation, limit=500)}")
 
     report_path = getattr(args, "report", None)
+    report_saved: Optional[Path] = None
     if report_path:
         fmt = _report_format(args)
         redact = _redact_requested(args)
@@ -621,10 +751,200 @@ def handle_clean(args: argparse.Namespace) -> int:
                 verification=verification,
                 redact=redact,
             )
+            report_saved = Path(saved)
             mode_note = "REDACTED" if redact else "UNREDACTED"
-            out(f"{Colors.GREEN}{fmt.upper()} processing report ({mode_note}) saved to: {saved}{Colors.RESET}")
+            out(f"{Colors.GREEN}{fmt.upper()} processing report ({mode_note}) saved to: {sanitize_text(saved, limit=500)}{Colors.RESET}")
 
-    return _outcome_exit_code(verification.outcome)
+    manifest_path = getattr(args, "manifest", None)
+    if manifest_path:
+        try:
+            privacy = (
+                verification.scan_result.privacy_report
+                if verification.scan_result is not None else None
+            )
+            manifest = build_manifest(
+                in_path,
+                out_path,
+                verification_state=verification.verification_state.value,
+                profile=(
+                    f"preset:{preset_name}" if preset_name
+                    else (profile_name or "custom")
+                ),
+                categories=list(plan.resolved_categories or valid_cats),
+                ruleset_version=getattr(privacy, "ruleset_version", ""),
+                report_path=report_saved,
+                include_paths=False,
+            )
+            saved_manifest = write_manifest(manifest_path, manifest)
+            out(
+                f"{Colors.GREEN}Audit manifest written to: {saved_manifest}{Colors.RESET}"
+            )
+            out(
+                f"  {Colors.DIM}Digests establish file integrity relative to the recorded "
+                f"bytes; they do not prove ownership or authenticity.{Colors.RESET}"
+            )
+        except OSError as exc:
+            err(f"{Colors.RED}[ERROR] Could not write audit manifest: {exc}{Colors.RESET}")
+            return config.EXIT_FAIL
+
+    return _verification_exit_code(verification)
+
+
+# =====================================================================
+# Command: PLAN
+# =====================================================================
+def handle_plan(args: argparse.Namespace) -> int:
+    """Creates, saves, previews or executes a reviewed cleaning plan."""
+    print_banner()
+    execute_path = getattr(args, "execute", None)
+    image = getattr(args, "image", None)
+    if execute_path and image:
+        err(f"{Colors.RED}[ERROR] --execute and --image are mutually exclusive.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+    if execute_path:
+        return _execute_saved_plan(args, Path(execute_path))
+    if not image:
+        err(f"{Colors.RED}[ERROR] --image is required unless --execute is used.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+
+    in_path = Path(image)
+    if not in_path.exists():
+        err(f"{Colors.RED}[ERROR] Input file does not exist: {sanitize_text(in_path, limit=500)}{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+
+    profile_name = getattr(args, "profile", None)
+    raw_cats = getattr(args, "remove", None)
+    if profile_name:
+        profile_obj = get_profile(profile_name)
+        if profile_obj is None:
+            err(f"{Colors.RED}[ERROR] Unknown profile '{profile_name}'.{Colors.RESET}")
+            return config.EXIT_USAGE_ERROR
+        if profile_obj.key == "custom":
+            if not raw_cats:
+                err(f"{Colors.RED}[ERROR] The 'custom' profile requires --remove categories.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            valid_cats, invalid = validate_categories(raw_cats)
+        else:
+            valid_cats, invalid = list(profile_obj.categories), []
+    else:
+        valid_cats, invalid = validate_categories(raw_cats or "all")
+    if invalid:
+        err(f"{Colors.RED}[ERROR] Invalid categories: {', '.join(invalid)}{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+    if not valid_cats:
+        err(f"{Colors.RED}[ERROR] No valid categories specified.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+
+    output = getattr(args, "output", None)
+    try:
+        plan = build_cleaning_plan(
+            in_path,
+            categories=valid_cats,
+            profile=profile_name,
+            output_path=Path(output) if output else None,
+            scan_mode=_scan_mode(args),
+        )
+    except (OSError, ValueError) as exc:
+        err(f"{Colors.RED}[ERROR] Could not build cleaning plan: {exc}{Colors.RESET}")
+        return config.EXIT_FAIL
+
+    print(render_plan_text(plan))
+    save_path = getattr(args, "save", None)
+    if save_path:
+        try:
+            saved = save_plan(plan, save_path)
+        except (OSError, PlanError) as exc:
+            err(f"{Colors.RED}[ERROR] Could not save cleaning plan: {exc}{Colors.RESET}")
+            return config.EXIT_FAIL
+        out(f"\nCleaning plan written to: {sanitize_text(saved, limit=500)}")
+    out("\nNo image was created or modified. Review the plan, then execute it with:")
+    out(f"  {config.APP_NAME.lower()} plan --execute <plan-file>")
+    return config.EXIT_SUCCESS
+
+
+def _execute_saved_plan(args: argparse.Namespace, plan_path: Path) -> int:
+    """Executes a reviewed plan after revalidating its source identity.
+
+    Revalidation happens before displaying the plan and again immediately
+    before the first write.  It closes the practical stale-plan gap; a
+    filesystem race between the final check and the remover's own atomic
+    replacement remains a documented residual limitation.
+    """
+    try:
+        plan = load_plan(plan_path)
+    except (OSError, PlanError) as exc:
+        err(f"{Colors.RED}[ERROR] Cleaning plan rejected: {exc}{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+
+    print(render_plan_text(plan))
+    if not plan.is_source_current():
+        err(
+            f"{Colors.RED}[ERROR] The source file no longer matches the plan's recorded "
+            f"identity (path/size/mtime/SHA-256). Refusing to execute a stale plan. "
+            f"Rebuild the plan from the current file.{Colors.RESET}"
+        )
+        return config.EXIT_USAGE_ERROR
+    if plan.output_path is None:
+        err(f"{Colors.RED}[ERROR] The plan has no output path and cannot be executed.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+    if plan.output_path.is_symlink():
+        err(f"{Colors.RED}[ERROR] Refusing to write to an output symbolic link.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+
+    if plan.output_path.exists() and not getattr(args, "yes", False):
+        if not confirm_prompt(
+            f"Output file '{sanitize_text(plan.output_path.name, limit=300)}' already exists. Overwrite?"
+        ):
+            out("Operation cancelled.")
+            return config.EXIT_USAGE_ERROR
+    if not getattr(args, "yes", False):
+        if not confirm_prompt("Execute this cleaning plan?"):
+            out("Operation cancelled.")
+            return config.EXIT_USAGE_ERROR
+
+    # Final, immediate revalidation after any user confirmation delay.
+    if not plan.is_source_current():
+        err(
+            f"{Colors.RED}[ERROR] The source changed while the plan was being reviewed. "
+            f"Refusing to execute.{Colors.RESET}"
+        )
+        return config.EXIT_USAGE_ERROR
+
+    remover = MetadataRemover()
+    removal = remover.clean(
+        input_path=plan.input_path,
+        output_path=plan.output_path,
+        categories=plan.resolved_categories or plan.requested_categories,
+        overwrite_output=True,
+        profile=plan.profile,
+    )
+    if not removal.success:
+        err(f"{Colors.RED}[FAILED] Metadata removal encountered errors:{Colors.RESET}")
+        for error in removal.errors:
+            err(f"  • {sanitize_text(error, limit=800)}")
+        return config.EXIT_FAIL
+
+    out(f"{Colors.GREEN}Action: Metadata removal completed successfully.{Colors.RESET}")
+    out(f"  • Engine: {removal.method_used}")
+    out(f"  • Cleaned file: {sanitize_text(plan.output_path, limit=500)} ({removal.cleaned_size:,} bytes)")
+
+    verifier = MetadataVerifier()
+    verification = verifier.verify(
+        image_path=plan.output_path,
+        targeted_categories=plan.resolved_categories or plan.requested_categories,
+        original_image_path=plan.input_path,
+        profile=plan.profile,
+        scan_mode=_scan_mode(args),
+    )
+    out(f"\n{Colors.BOLD}Verification State:{Colors.RESET} "
+        f"{format_state_badge(verification.verification_state)}")
+    out(f"  {sanitize_text(verification.state_reason, limit=800)}")
+    for reason in verification.residual_reasons:
+        out(f"  {Colors.YELLOW}! {sanitize_text(reason, limit=800)}{Colors.RESET}")
+    if verification.pixel_comparison is not None:
+        pc = verification.pixel_comparison
+        out(f"  Pixel integrity: {pc.status.value} — {sanitize_text(pc.reason, limit=500)}")
+    return _verification_exit_code(verification)
 
 
 # =====================================================================
@@ -636,7 +956,7 @@ def handle_verify(args: argparse.Namespace) -> int:
     image_path = Path(args.image)
     mode = _scan_mode(args)
     profile_name = getattr(args, "profile", None)
-    out(f"\n{Colors.BOLD}Verifying Image:{Colors.RESET} {image_path}")
+    out(f"\n{Colors.BOLD}Verifying Image:{Colors.RESET} {sanitize_text(image_path, limit=500)}")
     out(f"{Colors.BOLD}Scan Mode:{Colors.RESET} {mode}")
 
     targets = getattr(args, "targets", None) or "all"
@@ -665,7 +985,7 @@ def handle_verify(args: argparse.Namespace) -> int:
     )
 
     if report.status == VerificationStatus.FAIL and not report.scan_result:
-        err(f"{Colors.RED}[FAIL] {report.summary_message}{Colors.RESET}")
+        err(f"{Colors.RED}[FAIL] {sanitize_text(report.summary_message, limit=800)}{Colors.RESET}")
         return config.EXIT_FAIL
 
     if profile_name:
@@ -687,17 +1007,28 @@ def handle_verify(args: argparse.Namespace) -> int:
         out(f"\n{Colors.YELLOW}{Colors.BOLD}Sensitive Metadata Remnants "
             f"({len(report.remaining_sensitive_tags)}):{Colors.RESET}")
         for item in report.remaining_sensitive_tags[:15]:
-            out(f"  • [{item.risk_level.value}] {item.tag_name}: {item.value_preview}")
+            out(f"  • [{item.risk_level.value}] {sanitize_text(item.tag_name, limit=120)}: {sanitize_text(item.value_preview, limit=300)}")
 
     _print_comparison(report.comparison)
 
     if report.limitations:
         out(f"\n{Colors.MAGENTA}{Colors.BOLD}Verification Limitations:{Colors.RESET}")
         for limitation in report.limitations:
-            out(f"  ! {limitation}")
+            out(f"  ! {sanitize_text(limitation, limit=500)}")
 
-    out(f"\n{Colors.BOLD}Final Verification Outcome:{Colors.RESET} {format_outcome_badge(report.outcome)}")
-    out(f"  {report.outcome_reason}")
+    out(f"\n{Colors.BOLD}Verification State:{Colors.RESET} "
+        f"{format_state_badge(report.verification_state)}")
+    out(f"  {sanitize_text(report.state_reason, limit=800)}")
+    for reason in report.residual_reasons:
+        out(f"  {Colors.YELLOW}! {sanitize_text(reason, limit=800)}{Colors.RESET}")
+    for note in report.informational_notes:
+        verbose(f"  i {note}")
+    if report.pixel_comparison is not None:
+        pc = report.pixel_comparison
+        out(f"  Pixel integrity: {pc.status.value} — {sanitize_text(pc.reason, limit=500)}")
+    out(f"\n{Colors.BOLD}Final Verification Outcome (legacy):{Colors.RESET} "
+        f"{format_outcome_badge(report.outcome)}")
+    out(f"  {sanitize_text(report.outcome_reason, limit=800)}")
     out(f"  Legacy status: {format_status_badge(report.status)}")
 
     explicit_report = getattr(args, "report", None)
@@ -719,9 +1050,9 @@ def handle_verify(args: argparse.Namespace) -> int:
                 redact=redact,
             )
             mode_note = "REDACTED" if redact else "UNREDACTED"
-            out(f"\n{Colors.GREEN}{fmt.upper()} verification report ({mode_note}) written to: {saved}{Colors.RESET}")
+            out(f"\n{Colors.GREEN}{fmt.upper()} verification report ({mode_note}) written to: {sanitize_text(saved, limit=500)}{Colors.RESET}")
 
-    return _outcome_exit_code(report.outcome)
+    return _verification_exit_code(report)
 
 
 # =====================================================================
@@ -745,6 +1076,9 @@ def _batch_records(summary: BatchSummary) -> List[Dict[str, Any]]:
             "removal_status": r.removal_status,
             "verification_status": r.verification_status,
             "verification_outcome": r.verification_outcome,
+            "verification_state": r.verification_state,
+            "cancelled": r.cancelled,
+            "resumed_skip": r.resumed_skip,
             "output_path": str(r.output_path) if r.output_path else "",
             "notes": r.error_message or ("duplicate of " + str(r.duplicate_of) if r.duplicate_of else ""),
         })
@@ -766,6 +1100,11 @@ def _batch_summary_dict(summary: BatchSummary) -> Dict[str, Any]:
         "total_sensitive_tags": summary.total_sensitive_tags,
         "bytes_saved": summary.total_bytes_saved,
         "scan_only": summary.scan_only,
+        "cancelled": summary.cancelled,
+        "cancelled_count": summary.cancelled_count,
+        "skipped_queue": summary.skipped_queue,
+        "queue_path": str(summary.queue_path) if summary.queue_path else "",
+        "incomplete": summary.incomplete_count,
     }
 
 
@@ -791,7 +1130,21 @@ def handle_batch(args: argparse.Namespace) -> int:
         out(f"{Colors.BOLD}Batch Output Directory:{Colors.RESET} {out_dir}")
 
     profile_name = getattr(args, "profile", None)
-    if profile_name:
+    preset_name = getattr(args, "preset", None)
+    preset_categories: Optional[List[str]] = None
+    if profile_name and preset_name:
+        err(f"{Colors.RED}[ERROR] --profile and --preset are mutually exclusive.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+    if preset_name:
+        preset, preset_error = _load_named_preset(preset_name)
+        if preset is None:
+            err(f"{Colors.RED}[ERROR] {preset_error}{Colors.RESET}")
+            return config.EXIT_USAGE_ERROR
+        preset_categories = list(preset.categories)
+        profile_name = None
+        out(f"{Colors.BOLD}Preset:{Colors.RESET} {preset.name} "
+            f"({', '.join(preset_categories)})")
+    elif profile_name:
         profile_obj = get_profile(profile_name)
         if profile_obj is None:
             err(f"{Colors.RED}[ERROR] Unknown profile '{profile_name}'. "
@@ -817,30 +1170,73 @@ def handle_batch(args: argparse.Namespace) -> int:
 
     processor = BatchProcessor()
 
+    # Local resume queue (opt-out).  A malformed queue is an error rather than
+    # silently discarded, so a damaged resume state cannot mask real work.
+    queue: Optional[BatchQueue] = None
+    if not getattr(args, "no_queue", False):
+        queue_path = getattr(args, "queue", None) or default_queue_path()
+        try:
+            queue = BatchQueue(queue_path).load()
+            if getattr(args, "reset_queue", False):
+                queue.clear()
+                queue.save()
+                out(f"{Colors.DIM}Local batch queue cleared: {queue_path}{Colors.RESET}")
+            else:
+                out(f"{Colors.DIM}Local batch queue: {queue_path} "
+                    f"({len(queue)} recorded item(s)){Colors.RESET}")
+        except BatchQueueError as exc:
+            err(f"{Colors.RED}[ERROR] {exc}{Colors.RESET}")
+            err("Delete the queue file, use --reset-queue, or pass --no-queue.")
+            return config.EXIT_USAGE_ERROR
+        except OSError as exc:
+            err(f"{Colors.RED}[ERROR] Could not access the batch queue: {exc}{Colors.RESET}")
+            return config.EXIT_USAGE_ERROR
+
+    cancel_event = threading.Event()
+    previous_handler = None
+
+    def _request_cancel(signum, frame):  # type: ignore[no-untyped-def]
+        cancel_event.set()
+
+    try:
+        previous_handler = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, _request_cancel)
+    except (ValueError, OSError):
+        previous_handler = None
+
     def progress_callback(item: BatchFileResult, current: int, total: int) -> None:
         if _QUIET:
             return
-        if item.skipped:
+        if item.resumed_skip:
+            status = f"{Colors.DIM}SKIPPED (already completed){Colors.RESET}"
+        elif item.cancelled:
+            status = f"{Colors.YELLOW}CANCELLED{Colors.RESET}"
+        elif item.skipped:
             status = f"{Colors.DIM}SKIPPED (duplicate){Colors.RESET}"
         elif item.success:
             status = Colors.GREEN + item.verification_outcome + Colors.RESET
         else:
             status = Colors.RED + (item.verification_outcome or "FAILED") + Colors.RESET
-        target = item.output_path.name if item.output_path else "—"
+        target = sanitize_text(item.output_path.name, limit=300) if item.output_path else "—"
         print(
-            f"[{current}/{total}] {item.input_path.name} -> {target}: {status} "
-            f"({item.format_name}, risk {item.privacy_risk}/{item.risk_score}, "
+            f"[{current}/{total}] {sanitize_text(item.input_path.name, limit=300)} -> {target}: {status} "
+            f"({sanitize_text(item.format_name, limit=60)}, risk {item.privacy_risk}/{item.risk_score}, "
             f"{item.original_size:,}B -> {item.cleaned_size:,}B)"
         )
         if item.error_message:
-            print(f"    {Colors.RED}Error: {item.error_message}{Colors.RESET}")
+            print(f"    {Colors.RED}Error: {sanitize_text(item.error_message, limit=500)}{Colors.RESET}")
 
     out(f"\n{Colors.CYAN}Starting batch processing...{Colors.RESET}\n")
+    out(f"{Colors.DIM}Press Ctrl+C once to cancel safely after the current file.{Colors.RESET}\n")
     try:
         summary = processor.process_batch(
             input_dir=in_dir,
             output_dir=out_dir,
-            categories=getattr(args, "remove", None) or "all",
+            categories=(
+                preset_categories
+                if preset_categories is not None
+                else (getattr(args, "remove", None) or "all")
+            ),
             overwrite=getattr(args, "yes", False),
             recursive=getattr(args, "recursive", False),
             progress_callback=progress_callback,
@@ -850,10 +1246,19 @@ def handle_batch(args: argparse.Namespace) -> int:
             scan_mode=_scan_mode(args),
             profile=profile_name,
             max_files=getattr(args, "max_files", None),
+            cancel_event=cancel_event,
+            queue=queue,
+            collect_scans=bool(getattr(args, "correlate", False)),
         )
-    except (ValueError, NotADirectoryError, OSError) as exc:
+    except (ValueError, NotADirectoryError, OSError, BatchQueueError) as exc:
         err(f"{Colors.RED}[ERROR] {exc}{Colors.RESET}")
         return config.EXIT_USAGE_ERROR
+    finally:
+        if previous_handler is not None:
+            try:
+                signal.signal(signal.SIGINT, previous_handler)
+            except (ValueError, OSError):
+                pass
 
     out(f"\n{Colors.BOLD}Batch Summary:{Colors.RESET}")
     out(f"  • Total images discovered: {summary.total_found}")
@@ -867,6 +1272,21 @@ def handle_batch(args: argparse.Namespace) -> int:
     out(f"  • Skipped symlinks:        {summary.skipped_symlinks}")
     out(f"  • Total metadata tags:     {summary.total_tags} (sensitive: {summary.total_sensitive_tags})")
     out(f"  • Total bytes stripped:    {summary.total_bytes_saved:,} bytes")
+    out(f"  • Skipped by queue:        {summary.skipped_queue}")
+    if summary.cancelled:
+        out(f"  {Colors.YELLOW}• Cancelled:               {summary.cancelled_count} file(s) not started{Colors.RESET}")
+    if summary.incomplete_count:
+        out(f"  {Colors.YELLOW}• Unverified:              {summary.incomplete_count}{Colors.RESET}")
+
+    if getattr(args, "correlate", False):
+        correlation = correlate(
+            [(str(result.input_path.name), result.scan)
+             for result in summary.file_results
+             if result.scan is not None],
+            redact=True,
+        )
+        out("")
+        out(render_correlation_text(correlation))
 
     fmt = _report_format(args, default="csv")
     explicit_report = getattr(args, "report", None)
@@ -884,8 +1304,10 @@ def handle_batch(args: argparse.Namespace) -> int:
         redact=redact,
     )
     mode_note = "REDACTED" if redact else "UNREDACTED"
-    out(f"\n{Colors.GREEN}Batch summary exported to {fmt.upper()} ({mode_note}): {saved}{Colors.RESET}")
+    out(f"\n{Colors.GREEN}Batch summary exported to {fmt.upper()} ({mode_note}): {sanitize_text(saved, limit=500)}{Colors.RESET}")
 
+    if summary.cancelled:
+        return config.EXIT_WARNING
     if summary.failure_count or summary.sensitive_remaining_count:
         return config.EXIT_WARNING
     if summary.processed_count == 0 and summary.total_found > 0:
@@ -904,7 +1326,7 @@ def handle_report(args: argparse.Namespace) -> int:
     fmt = _report_format(args)
     mode = _scan_mode(args)
 
-    out(f"\nGenerating security and privacy report for: {in_path}")
+    out(f"\nGenerating security and privacy report for: {sanitize_text(in_path, limit=500)}")
     out(f"{Colors.BOLD}Format:{Colors.RESET} {fmt} | {Colors.BOLD}Scan mode:{Colors.RESET} {mode}")
 
     scanner = MetadataScanner()
@@ -941,7 +1363,7 @@ def handle_report(args: argparse.Namespace) -> int:
         redact=redact,
     )
     mode_note = "REDACTED" if redact else "UNREDACTED"
-    out(f"{Colors.GREEN}Comprehensive {fmt.upper()} report ({mode_note}) written to: {saved}{Colors.RESET}")
+    out(f"{Colors.GREEN}Comprehensive {fmt.upper()} report ({mode_note}) written to: {sanitize_text(saved, limit=500)}{Colors.RESET}")
     if verification:
         out(f"Verification outcome: {format_outcome_badge(verification.outcome)}")
     return config.EXIT_SUCCESS
@@ -950,6 +1372,100 @@ def handle_report(args: argparse.Namespace) -> int:
 # =====================================================================
 # Command: INFO
 # =====================================================================
+def handle_preset(args: argparse.Namespace) -> int:
+    """Manages local named cleaning presets."""
+    try:
+        store = PresetStore()
+        if store.load_error:
+            err(f"{Colors.RED}[ERROR] {store.load_error}{Colors.RESET}")
+            return config.EXIT_FAIL
+        action = args.action
+        name = args.name
+
+        if action == "list":
+            presets = store.list()
+            if not presets:
+                out("No presets saved.")
+                out(f"{Colors.DIM}Store: {store.path}{Colors.RESET}")
+                return config.EXIT_SUCCESS
+            out(f"Saved presets ({len(presets)}):")
+            for preset in presets:
+                out(f"  • {preset.name}: {', '.join(preset.categories)}")
+                if preset.description:
+                    out(f"      {Colors.DIM}{preset.description}{Colors.RESET}")
+            out(f"{Colors.DIM}Store: {store.path}{Colors.RESET}")
+            return config.EXIT_SUCCESS
+
+        if action == "show":
+            if not name:
+                err(f"{Colors.RED}[ERROR] 'preset show' requires a name.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            preset = store.get(name)
+            if preset is None:
+                err(f"{Colors.RED}[ERROR] No preset named '{name}'.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            out(f"Preset: {preset.name}")
+            out(f"  Categories: {', '.join(preset.categories)}")
+            out(f"  Description: {preset.description or '(none)'}")
+            return config.EXIT_SUCCESS
+
+        if action == "create":
+            if not name:
+                err(f"{Colors.RED}[ERROR] 'preset create' requires a name.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            if not args.categories:
+                err(f"{Colors.RED}[ERROR] 'preset create' requires --categories.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            if store.get(name) is not None and not args.overwrite:
+                err(
+                    f"{Colors.RED}[ERROR] A preset named '{name}' already exists. "
+                    f"Use --overwrite to replace it.{Colors.RESET}"
+                )
+                return config.EXIT_USAGE_ERROR
+            categories = [c.strip() for c in args.categories.split(",") if c.strip()]
+            preset = store.create(name, categories, args.description)
+            out(f"{Colors.GREEN}Preset '{preset.name}' saved with categories: "
+                f"{', '.join(preset.categories)}{Colors.RESET}")
+            return config.EXIT_SUCCESS
+
+        if action == "delete":
+            if not name:
+                err(f"{Colors.RED}[ERROR] 'preset delete' requires a name.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            if store.get(name) is None:
+                err(f"{Colors.RED}[ERROR] No preset named '{name}'.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            if not args.yes and not confirm_prompt(f"Delete preset '{name}'?"):
+                out("Preset deletion cancelled.")
+                return config.EXIT_USAGE_ERROR
+            store.delete(name)
+            out(f"{Colors.GREEN}Preset '{name}' deleted.{Colors.RESET}")
+            return config.EXIT_SUCCESS
+
+        if action == "export":
+            if not name or not args.file:
+                err(f"{Colors.RED}[ERROR] 'preset export' requires a name (or '*') and --file.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            saved = store.export(name, args.file)
+            out(f"{Colors.GREEN}Preset(s) exported to: {sanitize_text(saved, limit=500)}{Colors.RESET}")
+            return config.EXIT_SUCCESS
+
+        if action == "import":
+            if not args.file:
+                err(f"{Colors.RED}[ERROR] 'preset import' requires --file.{Colors.RESET}")
+                return config.EXIT_USAGE_ERROR
+            imported = store.import_file(args.file, overwrite=args.overwrite)
+            out(f"{Colors.GREEN}Imported {len(imported)} preset(s): "
+                f"{', '.join(p.name for p in imported)}{Colors.RESET}")
+            return config.EXIT_SUCCESS
+
+        err(f"{Colors.RED}[ERROR] Unsupported preset action '{action}'.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+    except (PresetError, OSError) as exc:
+        err(f"{Colors.RED}[ERROR] {exc}{Colors.RESET}")
+        return config.EXIT_FAIL
+
+
 def handle_info(args: argparse.Namespace) -> int:
     """Prints tool, backend, profile, category, and exit-code information."""
     profiles = describe_profiles()
@@ -1151,11 +1667,38 @@ def build_parser() -> argparse.ArgumentParser:
                          help="Categories to remove when no profile is used (default: all).")
     clean_p.add_argument("--profile", choices=list(PROFILES), default=None,
                          help="Sanitization profile: basic, location, personal, maximum, custom.")
+    clean_p.add_argument("--preset", default=None,
+                         help="Use a named local preset instead of a built-in profile.")
     _add_scan_mode_flags(clean_p)
+    clean_p.add_argument("--dry-run", action="store_true",
+                         help="Show the deterministic cleaning plan without modifying any file.")
     clean_p.add_argument("--yes", "-y", action="store_true",
                          help="Overwrite existing output and skip confirmations.")
     clean_p.add_argument("--report", help="Optional path for a detailed processing/audit report.")
+    clean_p.add_argument("--manifest", default=None,
+                         help="Optional path for an audit manifest (SHA-256 of original and cleaned file).")
     _add_report_flags(clean_p)
+
+    # Command: PLAN
+    plan_p = subparsers.add_parser(
+        "plan", parents=[common],
+        help="Build, save, preview or execute a reviewed cleaning plan.",
+    )
+    plan_p.add_argument("--image", default=None,
+                        help="Source image for building a new cleaning plan.")
+    plan_p.add_argument("--output", "-o", default=None,
+                        help="Destination path recorded in a new plan.")
+    plan_p.add_argument("--remove", "-r", default="all",
+                        help="Categories to remove when no profile is used (default: all).")
+    plan_p.add_argument("--profile", choices=list(PROFILES), default=None,
+                        help="Sanitization profile recorded in the plan.")
+    plan_p.add_argument("--save", default=None,
+                        help="Write the generated plan to this JSON file for review.")
+    plan_p.add_argument("--execute", default=None,
+                        help="Execute a previously saved and reviewed plan file.")
+    _add_scan_mode_flags(plan_p)
+    plan_p.add_argument("--yes", "-y", action="store_true",
+                        help="Execute without confirmation prompts (still revalidates the source).")
 
     # Command: VERIFY
     verify_p = subparsers.add_parser(
@@ -1187,6 +1730,16 @@ def build_parser() -> argparse.ArgumentParser:
     batch_p.add_argument("--remove", "-r", default="all", help="Categories to remove (default: all).")
     batch_p.add_argument("--profile", choices=list(PROFILES), default=None,
                          help="Sanitization profile to apply to every file.")
+    batch_p.add_argument("--preset", default=None,
+                         help="Use a named local preset instead of a built-in profile.")
+    batch_p.add_argument("--queue", default=None,
+                         help="Path to a local resume queue (default: per-user queue location).")
+    batch_p.add_argument("--no-queue", action="store_true",
+                         help="Disable the local resume queue for this run.")
+    batch_p.add_argument("--reset-queue", action="store_true",
+                         help="Clear the local resume queue before processing.")
+    batch_p.add_argument("--correlate", action="store_true",
+                         help="Print an opt-in, local-only metadata correlation summary.")
     batch_p.add_argument("--scan-only", action="store_true",
                          help="Scan and report only; write no cleaned files.")
     batch_p.add_argument("--skip-duplicates", action="store_true",
@@ -1218,6 +1771,28 @@ def build_parser() -> argparse.ArgumentParser:
     rep_p.add_argument("--yes", "-y", action="store_true",
                        help="Do not prompt before exporting unredacted sensitive values.")
     _add_report_flags(rep_p)
+
+    # Command: PRESET
+    preset_p = subparsers.add_parser(
+        "preset", parents=[common],
+        help="Manage versioned, local named cleaning presets.",
+    )
+    preset_p.add_argument(
+        "action",
+        choices=["list", "show", "create", "delete", "export", "import"],
+        help="Preset operation.",
+    )
+    preset_p.add_argument("name", nargs="?", help="Preset name (or '*' for export).")
+    preset_p.add_argument("--categories", "-r", default=None,
+                          help="Comma-separated categories for create.")
+    preset_p.add_argument("--description", default="",
+                          help="Optional description for create.")
+    preset_p.add_argument("--file", "-f", default=None,
+                          help="Source/destination JSON file for import/export.")
+    preset_p.add_argument("--overwrite", action="store_true",
+                          help="Replace an existing preset during import/create.")
+    preset_p.add_argument("--yes", "-y", action="store_true",
+                          help="Confirm deletion without prompting.")
 
     # Command: INFO
     info_p = subparsers.add_parser(
@@ -1437,12 +2012,16 @@ def main() -> int:
         return handle_scan(args)
     if args.command == "clean":
         return handle_clean(args)
+    if args.command == "plan":
+        return handle_plan(args)
     if args.command == "verify":
         return handle_verify(args)
     if args.command == "batch":
         return handle_batch(args)
     if args.command == "report":
         return handle_report(args)
+    if args.command == "preset":
+        return handle_preset(args)
     if args.command == "info":
         return handle_info(args)
 

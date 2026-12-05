@@ -18,6 +18,10 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from modules.metadata_types import tag_group, tag_is_derived, tag_name_of, tag_value_of
 
+# The rule engine is versioned so reports can state which taxonomy produced a
+# score.  Bump this whenever a rule or weight changes in a user-visible way.
+RISK_RULESET_VERSION = "2026.12.1"
+
 
 class RiskLevel(str, Enum):
     """Privacy sensitivity classifications, ordered from lowest to highest."""
@@ -109,6 +113,7 @@ class PrivacyReport:
     timestamps_detected: bool = False
     thumbnails_detected: bool = False
     mode: str = "standard"
+    ruleset_version: str = RISK_RULESET_VERSION
 
     @property
     def critical_count(self) -> int:
@@ -169,6 +174,15 @@ EXPLANATIONS: Dict[str, str] = {
         "Contains a unique document or image identifier. Such identifiers can be "
         "correlated across files, services, and editing sessions."
     ),
+    "person_region": (
+        "Contains structured person, face, or region data describing who or what "
+        "appears in the image. This can link an identified individual to specific "
+        "content and is biometric-adjacent."
+    ),
+    "url": (
+        "Contains a URL that may point at an author profile, portfolio, or tracking "
+        "endpoint associated with the image."
+    ),
     "thumbnail": (
         "Contains an embedded thumbnail or preview image. Previews can retain the "
         "uncropped original scene or content removed from the visible image."
@@ -214,6 +228,8 @@ RECOMMENDATIONS: Dict[str, str] = {
     "author": "Remove author/creator fields if the image should be anonymous.",
     "serial": "Remove device serial numbers; they uniquely identify the hardware.",
     "identifier": "Remove unique document identifiers to prevent cross-file correlation.",
+    "person_region": "Remove person/face region metadata before sharing publicly.",
+    "url": "Review and remove URLs unless they are intentionally published with the image.",
     "thumbnail": "Strip embedded thumbnails and previews; they may show removed content.",
     "timestamp": "Remove timestamps if capture time is sensitive.",
     "device": "Remove camera make/model/lens data to reduce device fingerprinting.",
@@ -283,6 +299,22 @@ _LOCATION_NAMES = {
 _PERSONAL_TAGS = {
     "artist", "creator", "byline", "by-line", "author", "ownername", "captionwriter",
     "credit", "owner", "source",
+}
+
+# Person/face regions and structured Microsoft photo regions describe who is in
+# the image and where.  They are behavioural/biometric-adjacent identifiers and
+# are more sensitive than a plain caption.
+_PERSON_REGION_TAGS = {
+    "personinimage", "personinimagename", "personinimageperson",
+    "regioninfo", "regionlist", "face", "facename",
+    "facesdetected", "facialregion", "subjectregion",
+}
+
+# Explicit URLs are not always personal, but they frequently point at a
+# profile, portfolio, or tracking endpoint tied to the author.
+_URL_TAGS = {
+    "url", "webstatement", "creatorurl", "authorurl", "website",
+    "baseurl", "abouturl", "licenseurl",
 }
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
@@ -424,6 +456,21 @@ class RuleBasedPrivacyAnalyzer(BasePrivacyAnalyzer):
             if value_is_empty:
                 return self._item(tag_name, value, RiskLevel.INFORMATIONAL, "informational", "informational", group)
             return self._item(tag_name, value, RiskLevel.LOW, "makernotes", "technical", group)
+
+        # Embedded people/face regions: structured data about who is depicted.
+        # This is more sensitive than an author name because it links a person
+        # to the image content itself.
+        if tag_lower in _PERSON_REGION_TAGS or any(
+            k in tag_lower for k in ("personinimage", "regioninfo", "faceregion", "facename")
+        ):
+            return self._item(
+                tag_name, value, RiskLevel.HIGH, "person", "person_region", group,
+                extra_note="Structured person/region data can identify who appears in the image.",
+            )
+
+        # Explicit URLs often point at an author profile or tracking endpoint.
+        if tag_lower in _URL_TAGS or tag_lower.endswith("url"):
+            return self._item(tag_name, value, RiskLevel.MEDIUM, "urls", "url", group)
 
         # GPS: coordinates are critical, supporting location fields are sensitive.
         if (
@@ -595,6 +642,54 @@ class RuleBasedPrivacyAnalyzer(BasePrivacyAnalyzer):
             parts.append("Sanitize the file before sharing it publicly.")
         return " ".join(parts)
 
+    def project_after_removal(
+        self,
+        report: PrivacyReport,
+        categories: Iterable[str],
+        *,
+        full_clean: bool = False,
+    ) -> Dict[str, Any]:
+        """Projects the heuristic score if the given categories are removed.
+
+        This is a **deterministic estimate derived from the current scan**, not
+        a verified result.  It assumes every item in a targeted category is
+        removed and nothing else changes.  Real cleaning can leave residual
+        fields, which is why the estimate is labelled and never reported as a
+        verified score.
+        """
+        removed = set(categories)
+        remaining = [
+            item for item in report.items
+            if not (full_clean or item.category in removed)
+        ]
+        score, components = self._score(remaining)
+        overall = (
+            max((i.risk_level for i in remaining), key=lambda l: l.priority)
+            if remaining else RiskLevel.INFORMATIONAL
+        )
+        return {
+            "basis": "deterministic estimate from the current scan; not a verified post-clean score",
+            "score_before": report.risk_score,
+            "score_after_estimate": score,
+            "level_before": report.overall_risk.value,
+            "level_after_estimate": overall.value,
+            "estimated_removed_items": len(report.items) - len(remaining),
+            "estimated_remaining_items": len(remaining),
+            "estimated_remaining_sensitive": sum(
+                1 for item in remaining if item.is_sensitive
+            ),
+            "ruleset_version": report.ruleset_version,
+            "components": [
+                {
+                    "level": c.level,
+                    "count": c.count,
+                    "weight_per_tag": c.weight_per_tag,
+                    "capped_contribution": c.capped_contribution,
+                }
+                for c in components
+            ],
+        }
+
     def analyze_tags(self, tags: Iterable[Any], mode: str = "standard") -> PrivacyReport:
         """Analyzes scanner tag objects and produces a PrivacyReport."""
         items: List[RiskAssessmentItem] = []
@@ -653,7 +748,7 @@ class RuleBasedPrivacyAnalyzer(BasePrivacyAnalyzer):
         thumbnails = any(i.category == "thumbnail" for i in items)
 
         recommendations: List[str] = []
-        for cat in ("gps", "author", "device", "identifiers", "thumbnail", "date", "comments", "copyright", "software"):
+        for cat in ("gps", "person", "author", "device", "identifiers", "urls", "thumbnail", "date", "comments", "copyright", "software"):
             if any(i.category == cat for i in items):
                 first = next(i for i in items if i.category == cat)
                 if first.recommendation not in recommendations:

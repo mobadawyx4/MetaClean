@@ -31,7 +31,8 @@ def test_scanner_has_open_and_paste_buttons(window) -> None:
     page = window.pages["scanner"]
     assert page.open_button.isVisible()
     assert page.paste_button.isVisible()
-    assert "Open" in page.open_button.text()
+    assert "Choose" in page.open_button.text()
+    assert "Paste" in page.paste_button.text()
 
 
 def test_scanner_paste_image_from_clipboard(window, qapp, tmp_path: Path) -> None:

@@ -44,6 +44,10 @@ def test_tag_classification_matrix() -> None:
         ("ProfileDescription", "sRGB", "ICC_Profile", RiskLevel.INFORMATIONAL),
         ("SomeVendorField", "value", "MakerNotes", RiskLevel.LOW),
         ("UnmappedField", "value", "Other", RiskLevel.LOW),
+        ("PersonInImage", "Alice", "XMP-iptcExt", RiskLevel.HIGH),
+        ("RegionInfo", "Alice | 0.1,0.2", "XMP-Microsoft", RiskLevel.HIGH),
+        ("CreatorURL", "https://example.com/alice", "XMP-dc", RiskLevel.MEDIUM),
+        ("WebStatement", "https://example.com/license", "XMP-xmpRights", RiskLevel.MEDIUM),
     ]
     for tag_name, value, group, expected in cases:
         item = analyzer.evaluate_tag(tag_name, value, group=group)
@@ -294,3 +298,14 @@ def test_gps_flags_absent_without_location() -> None:
     assert report.gps_detected is False
     assert report.gps_altitude_detected is False
     assert report.gps_location_text_detected is False
+
+
+def test_privacy_report_carries_ruleset_version() -> None:
+    from modules.privacy_analyzer import RISK_RULESET_VERSION
+
+    report = RuleBasedPrivacyAnalyzer().analyze_tags([])
+    assert report.ruleset_version == RISK_RULESET_VERSION
+    report2 = RuleBasedPrivacyAnalyzer().analyze_tags([
+        _tag("ExifIFD", "Artist", "Alice", "author"),
+    ])
+    assert report2.ruleset_version == RISK_RULESET_VERSION

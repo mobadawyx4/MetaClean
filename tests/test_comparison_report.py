@@ -251,3 +251,28 @@ def test_batch_exports_json_csv_html(temp_dir: Path) -> None:
     with open(csv_path, newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     assert rows[0]["verification_outcome"] == "VERIFIED CLEAN"
+
+
+def test_report_includes_three_state_and_pixel_integrity(
+    clean_jpeg: Path, temp_dir: Path
+) -> None:
+    from modules.metadata_verifier import MetadataVerifier
+
+    scanner = MetadataScanner()
+    scan = scanner.scan(clean_jpeg)
+    verification = MetadataVerifier().verify(
+        clean_jpeg,
+        targeted_categories=["all"],
+        original_image_path=clean_jpeg,
+    )
+    output = temp_dir / "state_report.json"
+    export_report(output, "json", scan, verification=verification)
+
+    data = json.loads(output.read_text(encoding="utf-8"))
+    info = data["verification"]
+    assert info["verification_state"] == "CLEAN"
+    assert info["state_reason"]
+    assert info["container_inventory"] is not None
+    assert info["container_inventory"]["inspected_completely"] is True
+    assert info["pixel_integrity"]["status"] == "EXACT"
+    assert info["pixel_integrity"]["pixels_preserved"] is True

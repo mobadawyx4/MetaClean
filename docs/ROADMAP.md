@@ -36,7 +36,7 @@ or AI-for-marketing.
 | Non-destructive cleaning | **Implemented** | `modules/metadata_remover.py` (`_create_temp_file`, `_validate_working_copy`, `_install_validated_output`); `main.py clean`; `metaclean_gui/pages/cleaner.py` | — |
 | Independent verification | **Implemented** | `modules/metadata_verifier.py` (`verify`, `_decide_outcome`); `main.py verify`; GUI Verification page | — |
 | Before/after comparison | **Implemented** | `modules/comparison.py`; `metadata_verifier.verify(original_path=...)`; CLI `verify --original`; `metaclean_gui/pages/verification.py`; report integration in `report_generator.py` | — |
-| Cleaning preview (read-only "what will be removed") | **Partially implemented** | `metaclean_gui/pages/cleaner.py` runs an on-demand source scan and reports sensitive-field counts/categories | No per-tag dry-run diff, no estimated bytes/fields removed, no CLI dry-run flag, no "would remain" projection |
+| Cleaning preview (read-only "what will be removed") | **Implemented (2.0.2)** | `modules/cleaning_plan.py`; `clean --dry-run`; `plan --image ... --save`; `plan --execute`; GUI Cleaner preview; `tests/test_cleaning_plan.py`, `tests/test_cli.py` | Plan describes categories/structures rather than per-tag byte estimates |
 | Saved presets / user profiles | **Missing** | Profiles are fixed in `modules/sanitizer_profiles.py`; custom categories are selected per run in the GUI | Custom category sets are not named, persisted, exported, or imported; `metaclean_gui/settings.py` stores only theme, output dir, scan mode, geocoding |
 | Undo / restore last clean | **Missing** | Cleaning writes a new file; originals are preserved | No managed restore point or operation journal |
 
@@ -59,8 +59,8 @@ or AI-for-marketing.
 | Batch scan/clean | **Implemented** | `modules/batch_processor.py`; `main.py batch`; `metaclean_gui/pages/batch.py`; `tests/test_batch*.py` | — |
 | Duplicate skipping, symlink policy, output exclusion | **Implemented** | `modules/batch_processor.py`; `tests/test_fs_safety.py` | — |
 | Progress reporting | **Implemented** | `metaclean_gui/workers.py` (`progress`, `file_progress`); CLI prints progress | — |
-| Job queue (persistent, resumable) | **Missing** | One operation at a time via `OperationController` (`workers.py`) | No queue, no resume after crash, no scheduling |
-| Mid-file cancellation | **Missing** | `metaclean_gui/pages/batch.py` explicitly states no cancellation hook | Batch/scan workers cannot be interrupted safely |
+| Job queue (persistent, resumable) | **Implemented (2.0.2)** | `modules/batch_queue.py`; CLI `--queue`/`--reset-queue`/`--no-queue`; GUI **Resume completed files** | Resume after crash; no scheduler; completions are job-scoped |
+| Mid-file cancellation | **Partial (2.0.1)** | Cooperative `threading.Event` checked between files in `modules/batch_processor.py`; CLI `Ctrl+C`; GUI **Cancel batch** | Stops at file boundaries, never mid-atomic-write |
 | Folder watcher / auto-process | **Missing** | No filesystem-watcher dependency or code | — |
 
 ### 1.4 Reports and history
@@ -179,7 +179,7 @@ release artifacts are reproducible and signed.
 | Extract a `MetaCleanService` facade | CLI and GUI both instantiate modules directly; a facade gives one stable API for plugins, tests, and future front ends | New `modules/service.py`; refactor `main.py`, `metaclean_gui/services.py` |
 | Add a rule/taxonomy version constant | Reports cannot currently explain score drift across releases | `modules/privacy_analyzer.py`, `config.py`, report builders |
 | Add a dry-run/plan object | Preview and undo need a first-class "planned removal" model | `modules/metadata_remover.py` or new `modules/cleaning_plan.py` |
-| Add cooperative cancellation | Batch cannot be cancelled safely today | `modules/batch_processor.py`, `metaclean_gui/workers.py` |
+| Add cooperative cancellation | **Done (2.0.1)**: cancellation between files, atomic writes never interrupted | `modules/batch_processor.py`, `metaclean_gui/workers.py` |
 | Add a local persistence layer (opt-in) | Presets, queue, and history need durable storage with a privacy boundary | New `modules/local_store.py`; keep GUI `QSettings` for UI only |
 | Split `config.py` static taxonomy | 497-line config mixes runtime, taxonomy, and limits; rule versioning and plugin overrides need separation | New `modules/taxonomy.py` / `modules/settings.py` |
 | Plugin registry with allowlist | Extension points must not become an arbitrary-code path | New `modules/plugins.py` |

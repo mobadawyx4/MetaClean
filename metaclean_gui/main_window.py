@@ -306,6 +306,8 @@ class MainWindow(QMainWindow):
             "about": AboutPage(),
         }
         pages["settings"].theme_changed.connect(self._on_settings_theme)
+        pages["settings"].presets_changed.connect(pages["cleaner"].refresh_profiles)
+        pages["settings"].presets_changed.connect(pages["batch"].refresh_profiles)
         return pages
 
     def _wire_controller(self) -> None:
@@ -407,22 +409,6 @@ class MainWindow(QMainWindow):
             specs = [
                 ("Scan image", "scan", "secondary", "muted", self._quick_scan),
                 ("Clean image", "clean", "primary", "onPrimary", self._quick_clean),
-            ]
-        elif key == "scanner":
-            specs = [
-                (
-                    "Open image",
-                    "folder",
-                    "secondary",
-                    "muted",
-                    lambda: page.choose_file(auto_scan=True),
-                ),
-                ("Scan", "scan", "primary", "onPrimary", page.start_scan),
-            ]
-        elif key == "cleaner":
-            specs = [
-                ("Open image", "folder", "secondary", "muted", page.choose_file),
-                ("Clean image", "clean", "primary", "onPrimary", page.start_clean),
             ]
         elif key == "verification":
             specs = [

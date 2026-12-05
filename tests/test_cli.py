@@ -28,7 +28,7 @@ def _sha256(path: Path) -> str:
 def test_version_flag() -> None:
     result = run_cli("--version")
     assert result.returncode == 0
-    assert "MetaClean 2.0.0" in result.stdout
+    assert "MetaClean 2.0.3" in result.stdout
 
 
 def test_info_json_is_machine_readable() -> None:
@@ -89,6 +89,48 @@ def test_clean_verify_roundtrip(jpeg_with_gps_and_date: Path, temp_dir: Path) ->
         "--profile", "maximum", "--original", str(jpeg_with_gps_and_date), "-q",
     )
     assert verify.returncode == 0, verify.stderr
+
+
+def test_clean_dry_run_creates_no_output(jpeg_with_gps_and_date: Path, temp_dir: Path) -> None:
+    output = temp_dir / "dry_run.jpg"
+    original_hash = _sha256(jpeg_with_gps_and_date)
+
+    result = run_cli(
+        "clean", str(jpeg_with_gps_and_date),
+        "--profile", "maximum", "--output", str(output), "--dry-run", "-q",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not output.exists()
+    assert _sha256(jpeg_with_gps_and_date) == original_hash
+    assert "Cleaning plan" in result.stdout
+    assert "Will remove:" in result.stdout
+    assert "Will preserve:" in result.stdout
+    assert "Dry run" in result.stdout
+
+
+def test_clean_dry_run_rejects_missing_input(temp_dir: Path) -> None:
+    result = run_cli(
+        "clean", str(temp_dir / "missing.jpg"), "--dry-run", "-q"
+    )
+    assert result.returncode != 0
+    assert "does not exist" in result.stderr
+
+
+def test_clean_dry_run_reports_appended_data(
+    temp_dir: Path, clean_jpeg: Path
+) -> None:
+    source = temp_dir / "appended.jpg"
+    source.write_bytes(clean_jpeg.read_bytes() + b"\xde\xad\xbe\xef")
+    output = temp_dir / "appended_clean.jpg"
+
+    result = run_cli(
+        "clean", str(source), "--output", str(output), "--dry-run", "-q",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not output.exists()
+    assert "trailing byte" in result.stdout.lower()
 
 
 def test_clean_selective_reports_warning(jpeg_with_exif: Path, temp_dir: Path) -> None:
@@ -168,3 +210,85 @@ def test_help_exits_zero() -> None:
     assert result.returncode == 0
     assert "scan" in result.stdout
     assert "info" in result.stdout
+
+
+def test_plan_save_and_execute(jpeg_with_gps_and_date: Path, temp_dir: Path) -> None:
+    original_hash = _sha256(jpeg_with_gps_and_date)
+    output = temp_dir / "planned_clean.jpg"
+    plan_file = temp_dir / "plan.json"
+
+    built = run_cli(
+        "plan", "--image", str(jpeg_with_gps_and_date),
+        "--profile", "maximum", "--output", str(output),
+        "--save", str(plan_file),
+    )
+    assert built.returncode == 0, built.stderr
+    assert plan_file.exists()
+    assert not output.exists()
+    assert _sha256(jpeg_with_gps_and_date) == original_hash
+
+    executed = run_cli("plan", "--execute", str(plan_file), "--yes")
+    assert executed.returncode == 0, executed.stdout + executed.stderr
+    assert output.exists()
+    assert _sha256(jpeg_with_gps_and_date) == original_hash
+
+
+def test_plan_execute_rejects_changed_source(
+    jpeg_with_gps_and_date: Path, temp_dir: Path
+) -> None:
+    output = temp_dir / "stale_clean.jpg"
+    plan_file = temp_dir / "stale_plan.json"
+    built = run_cli(
+        "plan", "--image", str(jpeg_with_gps_and_date),
+        "--profile", "maximum", "--output", str(output),
+        "--save", str(plan_file),
+    )
+    assert built.returncode == 0, built.stderr
+
+    # Change the source after the plan was reviewed.
+    jpeg_with_gps_and_date.write_bytes(jpeg_with_gps_and_date.read_bytes() + b"\x00")
+    executed = run_cli("plan", "--execute", str(plan_file), "--yes")
+    assert executed.returncode == 3
+    assert "no longer matches" in executed.stderr.lower()
+    assert not output.exists()
+
+
+def test_batch_all_queue_skipped_is_not_success(
+    jpeg_with_gps_and_date: Path, temp_dir: Path
+) -> None:
+    in_dir = temp_dir / "input"
+    in_dir.mkdir()
+    target = in_dir / "a.jpg"
+    target.write_bytes(jpeg_with_gps_and_date.read_bytes())
+    out_dir = temp_dir / "out"
+    queue_path = temp_dir / "queue.json"
+
+    first = run_cli(
+        "batch", str(in_dir), "--output-dir", str(out_dir),
+        "--profile", "basic", "--queue", str(queue_path), "--yes",
+    )
+    assert first.returncode in (0, 1, 2), first.stderr
+    second = run_cli(
+        "batch", str(in_dir), "--output-dir", str(out_dir),
+        "--profile", "basic", "--queue", str(queue_path), "--yes",
+    )
+    assert "Skipped by queue:        1" in second.stdout
+    assert second.returncode != 0
+
+
+def test_scan_escapes_terminal_control_in_metadata(temp_dir: Path) -> None:
+    import struct
+
+    from PIL import Image
+
+    path = temp_dir / "escape.jpg"
+    Image.new("RGB", (16, 16), "red").save(path, "JPEG")
+    payload = b"safe\x1b]0;pwned\x07text"
+    comment = b"\xff\xfe" + struct.pack(">H", len(payload) + 2) + payload
+    data = path.read_bytes()
+    path.write_bytes(data[:2] + comment + data[2:])
+
+    result = run_cli("scan", str(path), "--detailed", "--no-color")
+    assert result.returncode == 0
+    assert "\x1b]" not in result.stdout
+    assert "pwned" in result.stdout  # shown as inert escaped text

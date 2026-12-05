@@ -268,6 +268,33 @@ QFrame[card="true"][tone="soft"] {
 QFrame[card="true"][accent="true"] {
     border: 1px solid $border_strong;
 }
+QFrame#imageDropZone {
+    background: $surface_alt;
+    border: 1px dashed $border_strong;
+    border-radius: 12px;
+}
+QFrame#imageDropZone[filled="true"] {
+    border-style: solid;
+    border-color: $border_strong;
+}
+QFrame#imageDropZone[dropActive="true"] {
+    background: $primary_soft;
+    border: 2px dashed $primary;
+}
+QLabel#dropTitle {
+    color: $text;
+    font-size: 10pt;
+    font-weight: 600;
+}
+QLabel#dropHint {
+    color: $muted;
+    font-size: 8.5pt;
+}
+QLabel#dropCount {
+    color: $faint;
+    font-size: 8.5pt;
+    font-weight: 600;
+}
 QFrame[categoryItem="true"] {
     background: transparent;
     border: 1px solid transparent;

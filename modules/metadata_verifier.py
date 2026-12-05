@@ -29,8 +29,14 @@ from typing import Any, Dict, List, Optional
 
 import config
 from modules.comparison import ComparisonResult, compare_scans
+from modules.container_inventory import (
+    ContainerInventory,
+    TrailingKind,
+    inspect_container,
+)
 from modules.image_validator import safe_resolve_path, validate_image
 from modules.metadata_scanner import MetadataScanner, MetadataTag, ScanResult
+from modules.pixel_integrity import PixelComparison, PixelIntegrity, compare_pixels
 from modules.privacy_analyzer import RiskAssessmentItem, RiskLevel
 from modules.sanitizer_profiles import get_profile
 
@@ -45,12 +51,35 @@ class VerificationStatus(str, Enum):
 
 
 class VerificationOutcome(str, Enum):
-    """Explicit, profile-aware verification outcome."""
+    """Explicit, profile-aware verification outcome (legacy, report-compatible)."""
 
     VERIFIED_CLEAN = "VERIFIED CLEAN"
     PARTIALLY_CLEANED = "PARTIALLY CLEANED"
     SENSITIVE_DATA_REMAINS = "SENSITIVE DATA REMAINS"
     VERIFICATION_FAILED = "VERIFICATION FAILED"
+
+
+class VerificationState(str, Enum):
+    """Three-state verification model used by 2.0.1 and newer.
+
+    CLEAN
+        Inspection completed within the documented scope and every required
+        privacy check passed.  It does **not** claim that steganography or
+        invisible pixel content has been ruled out.
+    RESIDUAL_RISK
+        Inspection completed, but a defined policy violation remains: known
+        privacy metadata, an unknown/uninspected structure, or appended data
+        outside the logical image boundary.
+    UNVERIFIED
+        Inspection could not complete: the parser hit an unsupported or
+        malformed structure, the backend could not inspect the relevant
+        metadata, or the file could not be decoded.  A clean result cannot be
+        certified in this state.
+    """
+
+    CLEAN = "CLEAN"
+    RESIDUAL_RISK = "RESIDUAL RISK"
+    UNVERIFIED = "UNVERIFIED"
 
 
 @dataclass
@@ -84,6 +113,17 @@ class VerificationReport:
     comparison: Optional[ComparisonResult] = None
     residual_metadata_tags: List[str] = field(default_factory=list)
     original_image: Optional[Path] = None
+    # 2.0.1 three-state verification model (additive; ``outcome`` is retained
+    # for backward compatibility with existing CLI consumers and reports).
+    verification_state: VerificationState = VerificationState.UNVERIFIED
+    state_reason: str = ""
+    container_inventory: Optional[ContainerInventory] = None
+    residual_reasons: List[str] = field(default_factory=list)
+    # Informational notes are facts that do not reduce safety (for example
+    # format-permitted trailing padding).  They are kept separate from
+    # residual risks so a CLEAN result cannot look like a warning.
+    informational_notes: List[str] = field(default_factory=list)
+    pixel_comparison: Optional[PixelComparison] = None
 
 
 class MetadataVerifier:
@@ -145,6 +185,8 @@ class MetadataVerifier:
                 summary_message=f"Verification failed: target file cannot be accessed ({exc}).",
                 outcome=VerificationOutcome.VERIFICATION_FAILED,
                 outcome_reason=f"The target file could not be accessed: {exc}",
+                verification_state=VerificationState.UNVERIFIED,
+                state_reason=f"The target file could not be accessed: {exc}",
             )
 
         val_res = validate_image(resolved_target)
@@ -157,6 +199,8 @@ class MetadataVerifier:
                 summary_message=f"Verification failed: invalid image ({'; '.join(val_res.errors)}).",
                 outcome=VerificationOutcome.VERIFICATION_FAILED,
                 outcome_reason="The target is not a readable, supported image.",
+                verification_state=VerificationState.UNVERIFIED,
+                state_reason="The target is not a readable, supported image, so it cannot be inspected.",
             )
 
         active_targets, is_full_clean, profile_key = self._normalize_targets(
@@ -165,6 +209,11 @@ class MetadataVerifier:
 
         scan = self.scanner.scan(resolved_target, mode=scan_mode)
         total_embedded = scan.total_embedded_tags
+
+        # Container inspection is independent of the metadata backend and of
+        # the scan mode.  A tag-oriented "no metadata found" result must never
+        # hide a truncated container, an unknown chunk, or appended data.
+        inventory = inspect_container(resolved_target)
 
         limitations: List[str] = list(scan.limitations)
         if scan.scanner_backend == "pillow_fallback":
@@ -176,6 +225,33 @@ class MetadataVerifier:
             limitations.append(
                 "Metadata inspection did not complete; the file cannot be certified as clean."
             )
+        if not inventory.inspected_completely:
+            limitations.append(
+                "Container inspection did not complete "
+                f"({'; '.join(inventory.errors[:3])}); the file cannot be certified clean."
+            )
+        if inventory.unknown_structures:
+            limitations.append(
+                f"{len(inventory.unknown_structures)} container structure(s) could not be "
+                "classified; their contents were not interpreted as private metadata, but "
+                "they remain uninspected."
+            )
+        if inventory.trailing_kind in (TrailingKind.APPENDED, TrailingKind.UNKNOWN):
+            limitations.append(
+                f"{inventory.trailing_bytes} byte(s) of data lie outside the logical "
+                f"{inventory.detected_format} container and were not interpreted."
+            )
+        coverage = inventory.coverage()
+        if coverage["multi_frame"] or coverage["multi_page"]:
+            limitations.append(
+                f"Multi-image container: {coverage['frame_count']} frame(s) / "
+                f"{coverage['page_count']} page(s). The metadata backend reports file-level "
+                "metadata; structural coverage of every frame/page is reported separately. "
+                "If structural coverage is incomplete the result is UNVERIFIED."
+            )
+
+        residual_reasons: List[str] = inventory.describe_residual_risk()
+        informational_notes: List[str] = inventory.describe_permitted_padding()
 
         remaining_targeted_tags: List[MetadataTag] = []
         category_checks: List[CategoryCheckResult] = []
@@ -271,6 +347,7 @@ class MetadataVerifier:
         # Explicit outcome + before/after comparison
         # ------------------------------------------------------------------
         comparison: Optional[ComparisonResult] = None
+        pixel_comparison: Optional[PixelComparison] = None
         original_path: Optional[Path] = None
         if original_image_path:
             try:
@@ -280,6 +357,20 @@ class MetadataVerifier:
                     comparison = compare_scans(original_scan, scan)
                 else:
                     limitations.append("Original image could not be scanned; before/after comparison unavailable.")
+                # Pixel integrity is independent of the metadata backend.
+                pixel_comparison = compare_pixels(original_path, resolved_target)
+                if pixel_comparison.status == PixelIntegrity.LOSSY:
+                    residual_reasons.append(
+                        "Pixel integrity check failed: " + pixel_comparison.reason
+                    )
+                elif pixel_comparison.status in (
+                    PixelIntegrity.UNAVAILABLE,
+                    PixelIntegrity.TRUNCATED,
+                ):
+                    limitations.append(
+                        "Pixel integrity could not be fully compared: "
+                        + pixel_comparison.reason
+                    )
             except Exception as exc:
                 limitations.append(f"Before/after comparison failed: {exc}")
 
@@ -291,7 +382,34 @@ class MetadataVerifier:
             remaining_sensitive=remaining_sensitive,
             residual_metadata_tags=residual_metadata_tags,
             comparison=comparison,
+            inventory=inventory,
         )
+
+        verification_state, state_reason = self._decide_state(
+            outcome=outcome,
+            scan=scan,
+            inventory=inventory,
+            residual_reasons=residual_reasons,
+        )
+        if pixel_comparison is not None:
+            if pixel_comparison.status == PixelIntegrity.LOSSY:
+                if verification_state != VerificationState.UNVERIFIED:
+                    verification_state = VerificationState.RESIDUAL_RISK
+                    state_reason = (
+                        "Metadata cleaning changed decoded pixel content; the output is "
+                        "not a pixel-preserving copy."
+                    )
+            elif pixel_comparison.status in (
+                PixelIntegrity.UNAVAILABLE,
+                PixelIntegrity.TRUNCATED,
+            ):
+                verification_state = VerificationState.UNVERIFIED
+                state_reason = (
+                    "Pixel integrity could not be fully established: "
+                    + pixel_comparison.reason
+                )
+        if verification_state == VerificationState.RESIDUAL_RISK:
+            residual_reasons = list(residual_reasons)
 
         if outcome == VerificationOutcome.SENSITIVE_DATA_REMAINS:
             summary = (
@@ -308,6 +426,15 @@ class MetadataVerifier:
                 f"{summary} Outcome: VERIFIED CLEAN — no residual sensitive metadata was detected in the "
                 "inspected structures for the selected profile. This does not guarantee removal of "
                 "steganographic or non-metadata content."
+            )
+
+        if verification_state == VerificationState.RESIDUAL_RISK:
+            summary = (
+                f"{summary} State: RESIDUAL RISK — {state_reason}"
+            )
+        elif verification_state == VerificationState.UNVERIFIED:
+            summary = (
+                f"{summary} State: UNVERIFIED — {state_reason}"
             )
 
         return VerificationReport(
@@ -327,6 +454,12 @@ class MetadataVerifier:
             comparison=comparison,
             residual_metadata_tags=residual_metadata_tags,
             original_image=original_path,
+            verification_state=verification_state,
+            state_reason=state_reason,
+            container_inventory=inventory,
+            residual_reasons=residual_reasons,
+            informational_notes=informational_notes,
+            pixel_comparison=pixel_comparison,
         )
 
     # ------------------------------------------------------------------
@@ -340,6 +473,7 @@ class MetadataVerifier:
         remaining_sensitive: List[RiskAssessmentItem],
         residual_metadata_tags: List[str],
         comparison: Optional[ComparisonResult],
+        inventory: Optional[ContainerInventory] = None,
     ) -> tuple[VerificationOutcome, str]:
         # Cannot verify with a backend that cannot inspect the relevant structures.
         if scan.scanner_backend == "pillow_fallback" or not scan.validation.is_valid:
@@ -355,6 +489,15 @@ class MetadataVerifier:
                 VerificationOutcome.VERIFICATION_FAILED,
                 "Metadata inspection did not complete, so this file cannot be certified as clean. "
                 "Re-run verification and ensure the file is readable.",
+            )
+
+        # A container that could not be walked cannot be certified, even when
+        # the metadata backend reported no tags.
+        if inventory is not None and not inventory.inspected_completely:
+            return (
+                VerificationOutcome.VERIFICATION_FAILED,
+                "The container could not be fully inspected, so cleanliness cannot be "
+                "certified: " + "; ".join(inventory.errors[:3]),
             )
 
         # Map sensitive findings back to categories via the tag key.
@@ -398,7 +541,67 @@ class MetadataVerifier:
                     "Cleaning introduced new non-structural metadata tags; review the output.",
                 )
 
+        if inventory is not None and inventory.has_residual_risk:
+            reasons = inventory.describe_residual_risk()
+            return (
+                VerificationOutcome.PARTIALLY_CLEANED,
+                "Container-level residual risk remains: "
+                + (" ".join(reasons) if reasons else
+                   "unknown structures or appended data were detected."),
+            )
+
         return (
             VerificationOutcome.VERIFIED_CLEAN,
             "No residual sensitive metadata was detected in the inspected structures for the selected profile.",
+        )
+
+    # ------------------------------------------------------------------
+    def _decide_state(
+        self,
+        *,
+        outcome: VerificationOutcome,
+        scan: ScanResult,
+        inventory: ContainerInventory,
+        residual_reasons: List[str],
+    ) -> tuple[VerificationState, str]:
+        """Maps the detailed outcome plus container coverage to one of three states.
+
+        Precedence is deliberate: incomplete inspection (UNVERIFIED) outranks a
+        clean metadata result, and a complete inspection that finds residual
+        risk (RESIDUAL RISK) outranks a clean result.  CLEAN is therefore only
+        reachable when every check completed and nothing residual was found.
+        """
+        if outcome == VerificationOutcome.VERIFICATION_FAILED:
+            return (
+                VerificationState.UNVERIFIED,
+                "Verification could not complete; the file cannot be certified clean.",
+            )
+        if not scan.inspection_complete:
+            return (
+                VerificationState.UNVERIFIED,
+                "Metadata inspection did not complete.",
+            )
+        if not inventory.inspected_completely:
+            details = "; ".join(inventory.errors[:3]) or "container parsing was incomplete."
+            return (
+                VerificationState.UNVERIFIED,
+                f"Container inspection did not complete: {details}",
+            )
+        if outcome in (
+            VerificationOutcome.SENSITIVE_DATA_REMAINS,
+            VerificationOutcome.PARTIALLY_CLEANED,
+        ):
+            reasons = list(residual_reasons)
+            if not reasons:
+                reasons.append(outcome.value.lower())
+            return (VerificationState.RESIDUAL_RISK, " ".join(reasons))
+        if inventory.has_residual_risk:
+            reasons = inventory.describe_residual_risk()
+            return (
+                VerificationState.RESIDUAL_RISK,
+                " ".join(reasons) if reasons else "Residual container risk detected.",
+            )
+        return (
+            VerificationState.CLEAN,
+            "Inspection completed within the documented scope and all required privacy checks passed.",
         )

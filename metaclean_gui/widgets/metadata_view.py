@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 import config
 from modules.metadata_scanner import MetadataTag, ScanResult
 from modules.privacy_analyzer import RiskAssessmentItem
+from modules.safe_display import sanitize_text
 
 from metaclean_gui import theme
 from metaclean_gui.geocoding import GeocodeError, GeocodeResult, reverse_geocode
@@ -132,7 +133,7 @@ class TagTableModel(QAbstractTableModel):
             if column == 4:
                 if row.sensitive and self._mask_sensitive:
                     return "•••••• hidden for screen sharing"
-                return row.value
+                return sanitize_text(row.value, limit=2000)
             if column == 5:
                 return row.tag.value_type
         if role == Qt.ItemDataRole.UserRole:
@@ -382,12 +383,12 @@ class FindingRow(QFrame):
     def _preview_value(self) -> str:
         if self._masked:
             return self._masked_placeholder()
-        return self.item.value_preview or "(empty)"
+        return sanitize_text(self.item.value_preview, limit=2000) or "(empty)"
 
     def _full_display_value(self) -> str:
         if self._masked:
             return self._masked_placeholder()
-        return self.full_value or "(empty)"
+        return sanitize_text(self.full_value, limit=20000) or "(empty)"
 
     def _refresh(self) -> None:
         self.value_label.setText(self._preview_value())
@@ -1020,7 +1021,7 @@ class GPSCard(Card):
             self.details_toggle.setVisible(True)
             row = 0
             for tag in sorted(gps_tags, key=lambda t: t.name.casefold())[:20]:
-                self._set_row(row, tag.name, tag.display_value or "(empty)")
+                self._set_row(row, tag.name, sanitize_text(tag.display_value, limit=2000) or "(empty)")
                 row += 1
 
     def _copy_coords(self) -> None:
@@ -1103,7 +1104,7 @@ class TagDetail(Card):
             self.value_edit.setPlainText("Sensitive value hidden (screen-sharing mask is on).")
             self.copy_button.setEnabled(False)
         else:
-            self.value_edit.setPlainText(row.value or "(empty)")
+            self.value_edit.setPlainText(sanitize_text(row.value, limit=20000) or "(empty)")
             self.copy_button.setEnabled(bool(row.value))
         self.value_edit.setVisible(True)
         item = row.item

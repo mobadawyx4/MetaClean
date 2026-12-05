@@ -202,3 +202,67 @@ def test_max_files_ceiling_is_respected(temp_dir: Path) -> None:
         in_dir, temp_dir / "out", max_files=config.MAX_BATCH_FILES_CEILING, overwrite=True
     )
     assert summary.processed_count == 5
+
+
+def test_scan_only_job_does_not_suppress_later_cleaning(temp_dir: Path) -> None:
+    from modules.batch_queue import BatchQueue
+
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "output"
+    in_dir.mkdir()
+    _make_image(in_dir / "a.jpg")
+    queue_path = temp_dir / "queue.json"
+
+    scan_queue = BatchQueue(queue_path).load()
+    BatchProcessor().process_batch(in_dir, scan_only=True, queue=scan_queue)
+
+    clean_queue = BatchQueue(queue_path).load()
+    summary = BatchProcessor().process_batch(
+        in_dir, out_dir, profile="basic", queue=clean_queue
+    )
+    assert summary.skipped_queue == 0
+    assert summary.processed_count == 1
+    assert summary.success_count == 1
+    assert (out_dir / "a.jpg").exists()
+
+
+def test_weaker_profile_does_not_suppress_stronger_profile(temp_dir: Path) -> None:
+    from modules.batch_queue import BatchQueue
+
+    in_dir = temp_dir / "input"
+    basic_dir = temp_dir / "basic"
+    max_dir = temp_dir / "maximum"
+    in_dir.mkdir()
+    _make_image(in_dir / "a.jpg")
+    queue_path = temp_dir / "queue.json"
+
+    first = BatchProcessor().process_batch(
+        in_dir, basic_dir, profile="basic", queue=BatchQueue(queue_path).load()
+    )
+    assert first.skipped_queue == 0
+    second = BatchProcessor().process_batch(
+        in_dir, max_dir, profile="maximum", queue=BatchQueue(queue_path).load()
+    )
+    assert second.skipped_queue == 0
+    assert second.processed_count == 1
+    assert (max_dir / "a.jpg").exists()
+
+
+def test_queue_skip_is_not_counted_as_processed(temp_dir: Path) -> None:
+    from modules.batch_queue import BatchQueue
+
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "output"
+    in_dir.mkdir()
+    _make_image(in_dir / "a.jpg")
+    queue_path = temp_dir / "queue.json"
+
+    BatchProcessor().process_batch(
+        in_dir, out_dir, profile="basic", queue=BatchQueue(queue_path).load()
+    )
+    repeat = BatchProcessor().process_batch(
+        in_dir, out_dir, profile="basic", queue=BatchQueue(queue_path).load()
+    )
+    assert repeat.total_found == 1
+    assert repeat.skipped_queue == 1
+    assert repeat.processed_count == 0

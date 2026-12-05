@@ -4,7 +4,7 @@
 
 MetaClean is an **Image Metadata Intelligence, Privacy Analysis, and Sanitization Platform** with both a **desktop graphical interface (GUI)** and a **command-line interface (CLI)**. It inspects image metadata, explains the privacy exposure, removes selected metadata into a new copy, independently verifies the result, and produces privacy-conscious reports.
 
-**Python 3.10+** · **PySide6 desktop GUI** · **ExifTool backend with Pillow fallback** · **Version 2.0.0** · **MIT License**
+**Python 3.10+** · **PySide6 desktop GUI** · **ExifTool backend with Pillow fallback** · **Version 2.0.3** · **MIT License**
 
 ## 1. Introduction
 
@@ -294,12 +294,15 @@ Then open, paste, or drop an image into the Scanner. Scan results show the priva
 
 ### Importing images
 
-- **Open image:** native file dialog with supported-image filtering.
-- **Paste image / Ctrl+V:** accepts actual image pixel data only; clipboard text, HTML, and URLs are ignored.
-- **Manual path:** type or paste a path and press `Enter` or click **Load & scan**.
-- **Drag and drop:** drop image files or image data onto the Scanner or Cleaner page.
+The Scanner and Cleaner use the same single image-input area:
 
-All methods use the same validation, preview, and scan workflow. Clipboard images are stored as application-controlled temporary PNG files with restrictive permissions; clipboard-supplied filenames and paths are never trusted.
+- **Choose from device:** native file dialog with supported-image filtering.
+- **Paste image / Ctrl+V:** accepts actual image pixel data only; clipboard text, HTML, and URLs are ignored.
+- **Path field:** type or paste a path and press `Enter` or click **Use path**.
+- **Remove selection:** clears the current image(s) and the related page state.
+- **Drag and drop:** drop image files or image data onto the image input or the Scanner/Cleaner page.
+
+The Scanner accepts several images at once and shows how many are selected; the Cleaner accepts one source image. All methods use the same validation, preview, and scan workflow. Invalid selections leave the previous valid selection in place and show an error banner. Clipboard images are stored as application-controlled temporary PNG files with restrictive permissions; clipboard-supplied filenames and paths are never trusted.
 
 ### Result presentation
 
@@ -321,9 +324,11 @@ Full GUI documentation: [`docs/GUI.md`](docs/GUI.md).
 | --- | --- |
 | `scan` | Inspect metadata, privacy risk, and container structure. |
 | `clean` | Write a sanitized copy using categories or a profile. |
+| `plan` | Build, save, preview or execute a reviewed cleaning plan. |
 | `verify` | Independently verify an image or a cleaned output. |
 | `batch` | Scan or sanitize a directory of images. |
 | `report` | Produce a JSON, CSV, or HTML audit report. |
+| `preset` | Manage versioned, local named cleaning presets. |
 | `info` | Show version, backend, scan modes, profiles, categories, and exit codes. |
 
 Global options accepted before or after the subcommand:
@@ -358,9 +363,29 @@ Global options accepted before or after the subcommand:
 ./venv/bin/python main.py clean photo.jpg --profile basic --output private.jpg
 ./venv/bin/python main.py clean photo.jpg --profile custom --remove gps,author --yes
 ./venv/bin/python main.py clean photo.jpg --remove gps --output no_gps.jpg --yes
+./venv/bin/python main.py clean photo.jpg --preset Travel --output private.jpg --yes
+./venv/bin/python main.py clean photo.jpg --profile maximum --dry-run
+./venv/bin/python main.py clean photo.jpg --profile maximum --output private.jpg --manifest private.manifest.json --yes
 ```
 
 The original file is never modified. Cleaning writes to a private temporary copy in the destination directory, validates it, and only then replaces the output atomically. Symlinks and same-file outputs are refused.
+
+`--dry-run` prints the deterministic cleaning plan (fingerprint, planned removals, preserved structures, estimated risk projection) and writes nothing. Execution refuses to proceed if the source file changed after the plan was built, so a preview can never silently run against a different file.
+
+`--manifest PATH` writes a local audit manifest containing SHA-256 digests of the original and cleaned files, the tool version, the privacy ruleset version, the verification state and the effective cleaning scope. Digests establish integrity relative to the recorded bytes; they do **not** prove authenticity, ownership, or the truth of any metadata.
+
+### Plan
+
+```bash
+# Build a plan and save it for review without touching the image
+./venv/bin/python main.py plan --image photo.jpg --profile maximum \
+    --output private.jpg --save private.plan.json
+
+# Execute the reviewed plan (revalidates path, size, mtime and SHA-256 first)
+./venv/bin/python main.py plan --execute private.plan.json
+```
+
+A saved plan is a versioned JSON document. Loading rejects unknown fields, unsupported schema versions and any content whose fingerprint no longer matches. Before execution the source identity (resolved path, size, modification time and SHA-256) is revalidated, and it is checked again immediately before the first write. The plan cannot execute arbitrary commands; it records only categories, paths, structure descriptions and the source digest. A filesystem race between that final check and the atomic output replacement remains a documented residual limitation.
 
 ### Verify
 
@@ -377,6 +402,21 @@ The original file is never modified. Cleaning writes to a private temporary copy
 ./venv/bin/python main.py report photo.jpg --output audit.csv --format csv --redact
 ./venv/bin/python main.py report photo.jpg --output audit.json --cleaned photo_clean.jpg --profile maximum
 ```
+
+### Preset
+
+Named presets are local, versioned JSON files with strict validation. Imported presets can never execute code, contain unknown fields, or shadow a built-in profile.
+
+```bash
+./venv/bin/python main.py preset list
+./venv/bin/python main.py preset create Travel --categories gps,date --description "Trip photos"
+./venv/bin/python main.py preset show Travel
+./venv/bin/python main.py preset export '*' --file metaclean-presets.json
+./venv/bin/python main.py preset import --file metaclean-presets.json --overwrite
+./venv/bin/python main.py preset delete Travel --yes
+```
+
+Presets are addressed in `clean`/`batch` with `--preset NAME` and are mutually exclusive with `--profile`. The store lives in the per-user configuration directory (override with `METACLEAN_PRESETS_PATH` or `METACLEAN_CONFIG_DIR`).
 
 ### Info
 
@@ -460,6 +500,16 @@ Detection and removal are kept aligned by `tests/test_category_coverage.py`, whi
 
 Legacy statuses (`PASS`, `WARNING`, `INCOMPLETE`, `FAIL`) remain available in reports for compatibility.
 
+The three-state verification result is stricter than the legacy outcome:
+
+| State | Meaning |
+| --- | --- |
+| `CLEAN` | Every targeted category is clear, the container walk completed, and no unexplained residual risk remains. |
+| `RESIDUAL_RISK` | Targeted categories are clear, but the verifier recorded residual risk (for example appended data, uninspected structures, or unselected sensitive metadata). |
+| `UNVERIFIED` | The verifier could not complete the check (invalid file, incomplete container walk, unsupported coverage). This never masquerades as clean. |
+
+The verifier builds its own container inventory from the file and does not trust scan-mode or cached results. A plan, report or GUI label only says `CLEAN` when the verifier independently reached that state.
+
 > `VERIFIED CLEAN` covers the inspected metadata structures for the selected profile. It does not attest to pixel content, steganography, or any data outside those structures. The desktop GUI displays `VERIFIED CLEAN` only when the backend returns exactly `VerificationOutcome.VERIFIED_CLEAN`.
 
 ## 13. Batch Processing
@@ -473,6 +523,12 @@ Legacy statuses (`PASS`, `WARNING`, `INCOMPLETE`, `FAIL`) remain available in re
 
 # Skip duplicates and cap the run
 ./venv/bin/python main.py batch ./raw --output-dir ./clean --skip-duplicates --max-files 500 --yes
+
+# Resume a batch, then opt in to a local-only correlation summary
+./venv/bin/python main.py batch ./raw --output-dir ./clean --profile maximum --correlate --yes
+
+# Start fresh, ignoring any previous resume queue
+./venv/bin/python main.py batch ./raw --output-dir ./clean --reset-queue --yes
 ```
 
 Safety behaviour:
@@ -483,8 +539,17 @@ Safety behaviour:
 - One corrupted file never aborts the batch.
 - The input directory may not equal the output directory.
 - Batch summaries are redacted by default: rows use positional labels (`image_001`, …) and omit output paths and notes. `--no-redact` is an explicit, confirmed opt-in.
+- `Ctrl+C` (or the GUI **Cancel batch** button) requests cooperative cancellation. It is checked **between** files, never mid-write, so every output is either fully committed or absent. Completed results are kept and the remaining files are reported as cancelled, not failed.
 
-The desktop Batch Processing page preserves per-file isolation and reports discovered, processed, failed, and skipped counts. Because the backend has no mid-file cancellation hook, the GUI does not claim that an active file can be cancelled safely.
+### Resume queue
+
+A local, versioned JSON queue records which files completed, keyed by path + size + modification time **and by a job fingerprint** covering operation, profile, categories, scan mode, output directory and the remaining processing options. A scan-only run or a weaker clean therefore cannot suppress a different cleaning job. `--queue PATH` selects a location, `--reset-queue` clears it, and `--no-queue` disables it. Touching or replacing a source file invalidates its entry, so a stale "completed" marker can never suppress real work. Cleaning completions additionally require the recorded output file to still exist. Queue saves are atomic and merged under a short-lived lock so two processes do not overwrite each other's records. A 2.0.1 queue was not job-scoped and is deliberately discarded rather than reused. The queue stores no metadata and performs no network access.
+
+### Batch correlation
+
+`--correlate` prints an opt-in, local-only summary that groups files sharing a device, serial, software, approximate GPS grid or capture timestamp. Values are masked and file members are positionally labelled by default. Correlation is **not** attribution: shared identifiers do not establish ownership or identity.
+
+The desktop Batch Processing page preserves per-file isolation, supports safe cancellation, and reports discovered, processed, failed, skipped, and cancelled counts.
 
 ## 14. Reports and Privacy
 
@@ -562,7 +627,7 @@ Run a single module:
 ./venv/bin/python -m pytest tests/test_cli.py -v
 ```
 
-All tests use synthetic images generated during the test run; no sample photo or personal data is required.
+All tests use synthetic images generated during the test run; no sample photo or personal data is required. The adversarial corpus feeds malformed and deterministically mutated containers to the parser and scanner.
 
 The optional desktop suite runs headless with Qt's offscreen platform:
 
@@ -570,7 +635,7 @@ The optional desktop suite runs headless with Qt's offscreen platform:
 QT_QPA_PLATFORM=offscreen ./venv/bin/python -m pytest tests/gui -q
 ```
 
-Last verified in the development environment: **369 tests passing**, including **82 desktop GUI tests**. The GUI was also launched with the real Qt `xcb` platform and navigated through all pages in both themes.
+Last verified in the development environment: **437 non-GUI tests + 107 desktop GUI tests (544 total)** passing on Linux. The GUI was also launched with the real Qt `xcb` platform and navigated through all pages in both themes. Windows coverage is provided by the CI matrix; it was not executed locally.
 
 ## 18. Limitations
 
@@ -585,7 +650,7 @@ Last verified in the development environment: **369 tests passing**, including *
 - Intermediate directory symlinks (for example a symlinked `/tmp` or home directory) are resolved once so the tool works on ordinary systems. Destructive replacement is still guarded by final-component and identity checks.
 - The desktop GUI has been verified on Linux with Qt `xcb`. The Windows GUI launcher is included but was not exercised in this project environment.
 - Live reverse-geocoding provider behaviour is not part of the automated test suite; the lookup requires user opt-in and per-request confirmation.
-- Batch cancellation in the GUI is not mid-file because the backend exposes no cancellation hook.
+- Batch cancellation is cooperative: the CLI `Ctrl+C` and the GUI **Cancel batch** button stop at the next file boundary, never during an in-progress atomic write.
 - Color Mode is shown only when the scan backend actually reports it; it is not guessed from file extensions.
 
 ## 19. Project Structure
@@ -618,6 +683,13 @@ MetaClean/
 │   ├── comparison.py           Before/after metadata diff
 │   ├── metadata_verifier.py    Independent verification and outcomes
 │   ├── report_generator.py     JSON, CSV, HTML reports
+│   ├── container_inventory.py  Bounded structural walk and coverage
+│   ├── cleaning_plan.py        Deterministic plan, stale-plan guard
+│   ├── pixel_integrity.py      Exact/lossless/lossy pixel comparison
+│   ├── audit_manifest.py       SHA-256 integrity manifest
+│   ├── presets.py              Versioned named presets
+│   ├── batch_queue.py          Local resume queue
+│   ├── batch_correlation.py    Opt-in, local-only correlation summary
 │   └── batch_processor.py      Batch orchestration and safety
 ├── tests/
 │   ├── gui/                    Headless PySide6 GUI tests
@@ -638,6 +710,9 @@ MetaClean/
 - [`docs/METHODOLOGY.md`](docs/METHODOLOGY.md) — extraction, taxonomy, scoring, and verification methodology.
 - [`docs/GUI.md`](docs/GUI.md) — desktop GUI installation, pages, architecture, security and troubleshooting.
 - [`docs/DEVELOPMENT_PLAN.md`](docs/DEVELOPMENT_PLAN.md) — phased delivery record and future work.
+- [`CHANGELOG.md`](CHANGELOG.md) — release history.
+- [`SECURITY.md`](SECURITY.md) — security policy and reporting.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — development and testing guide.
 
 ## 21. License
 

@@ -26,7 +26,15 @@ from modules.report_generator import (
 )
 from modules.json_encoder import dumps_report
 from modules.report_redaction import ReportRedactor
-from modules.sanitizer_profiles import PROFILES, get_profile, resolve_profile
+from modules.sanitizer_profiles import (
+    PROFILES,
+    SanitizationProfile,
+    get_profile,
+    resolve_profile,
+)
+from modules.presets import PresetStore
+
+PRESET_PREFIX = "preset:"
 
 from metaclean_gui.util import basename, safe_error_text
 
@@ -91,6 +99,10 @@ def clean_and_verify(
     progress: ProgressFn | None = None,
 ) -> CleanOutcome:
     progress = progress or _noop_progress
+    preset_categories = _resolve_preset_categories(profile) if profile else None
+    if preset_categories is not None:
+        categories = preset_categories
+        profile = None
     progress(0, 2, "Writing a sanitized copy…")
     remover = MetadataRemover()
     removal = remover.clean(
@@ -185,8 +197,14 @@ def run_batch(
     max_files: int | None,
     progress: ProgressFn | None = None,
     file_progress: FileProgressFn | None = None,
+    cancel_event=None,
+    queue=None,
 ) -> BatchSummary:
     progress = progress or _noop_progress
+    preset_categories = _resolve_preset_categories(profile) if profile else None
+    if preset_categories is not None:
+        categories = preset_categories
+        profile = None
 
     def callback(item: BatchFileResult, current: int, total: int) -> None:
         progress(current, total, f"Processing {basename(item.input_path)}")
@@ -207,6 +225,8 @@ def run_batch(
         scan_mode=scan_mode,
         profile=profile,
         max_files=max_files,
+        cancel_event=cancel_event,
+        queue=queue,
     )
 
 
@@ -374,11 +394,49 @@ def prepare_report(
 # Profile / category helpers (backend-owned definitions)
 # ----------------------------------------------------------------------
 def profile_choices() -> List[tuple[str, str]]:
-    return [(key, f"{profile.name}") for key, profile in PROFILES.items()]
+    """Built-in profiles plus every valid user preset.
+
+    Presets are addressed with a ``preset:`` prefix so they can never shadow a
+    built-in profile key.  An unreadable preset file degrades to built-ins only;
+    the Settings page shows the error separately.
+    """
+    choices: List[tuple[str, str]] = [
+        (key, f"{profile.name}") for key, profile in PROFILES.items()
+    ]
+    try:
+        store = PresetStore()
+        for preset in store.list():
+            choices.append((f"{PRESET_PREFIX}{preset.name}", f"{preset.name} (preset)"))
+    except Exception:
+        pass
+    return choices
 
 
 def profile_details(profile_key: str) -> Optional[Any]:
+    if profile_key.startswith(PRESET_PREFIX):
+        name = profile_key[len(PRESET_PREFIX):]
+        try:
+            preset = PresetStore().get(name)
+        except Exception:
+            return None
+        if preset is None:
+            return None
+        return SanitizationProfile(
+            key=profile_key,
+            name=preset.name,
+            description=preset.description or "User-defined named preset.",
+            categories=tuple(preset.categories),
+            full_clean="all" in preset.categories,
+            note="Loaded from the local preset store.",
+        )
     return get_profile(profile_key)
+
+
+def _resolve_preset_categories(profile_key: str) -> Optional[List[str]]:
+    if not profile_key.startswith(PRESET_PREFIX):
+        return None
+    preset = PresetStore().get(profile_key[len(PRESET_PREFIX):])
+    return list(preset.categories) if preset is not None else None
 
 
 def resolved_categories(profile_key: str, custom: List[str] | None) -> List[str]:

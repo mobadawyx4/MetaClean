@@ -51,8 +51,8 @@ def test_sidebar_groups_and_cleanup_subnavigation(window, qapp) -> None:
 def test_header_actions_are_page_specific(window, qapp) -> None:
     expected = {
         "dashboard": ["Scan image", "Clean image"],
-        "scanner": ["Open image", "Scan"],
-        "cleaner": ["Open image", "Clean image"],
+        "scanner": [],
+        "cleaner": [],
         "verification": ["Open image", "Verify"],
         "batch": ["Choose folder", "Start batch"],
         "reports": ["Generate preview", "Export report"],
@@ -68,23 +68,23 @@ def test_header_actions_are_page_specific(window, qapp) -> None:
 def test_header_action_invokes_the_current_page_method(
     window, qapp, monkeypatch
 ) -> None:
-    called = {"scan": False}
+    called = {"verify": False}
 
-    def fake_scan() -> None:
-        called["scan"] = True
+    def fake_verify() -> None:
+        called["verify"] = True
 
-    scanner = window.pages["scanner"]
-    monkeypatch.setattr(scanner, "start_scan", fake_scan)
-    window.navigate("scanner")
+    verification = window.pages["verification"]
+    monkeypatch.setattr(verification, "start_verify", fake_verify)
+    window.navigate("verification")
     process_events(qapp)
 
     buttons = [
         window.header_actions.itemAt(index).widget()
         for index in range(window.header_actions.count())
     ]
-    scan_button = next(b for b in buttons if b.text() == "Scan")
-    scan_button.click()
-    assert called["scan"] is True
+    verify_button = next(b for b in buttons if b.text() == "Verify")
+    verify_button.click()
+    assert called["verify"] is True
 
 
 def test_flow_strip_has_three_contextual_steps(window, qapp) -> None:

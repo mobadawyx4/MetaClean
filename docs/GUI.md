@@ -156,9 +156,11 @@ Global keyboard shortcuts:
 
 ### Metadata Scanner
 
-- Import methods: **Open image** dialog, **Paste image** (Ctrl+V / button), **drag and drop**, and a **manual Image path** field.
-- The manual path field accepts a typed or pasted path. Press `Enter` or click **Load & scan**. Relative paths are expanded with `~` but are never resolved before the backend sees them. Pressing `Ctrl+V` while the path field has focus imports an image when the clipboard holds pixels; if the clipboard holds text, it pastes the path text normally.
-- Open, Paste, drag-and-drop and manual paths all pass through one validation and scan workflow; Open and manual load auto-start the scan.
+- One image-input area provides every import method: **Choose from device** dialog, **Paste image** (Ctrl+V), **drag and drop**, and a **path field**. The same area shows the current selection, format/size/dimensions, a selected-image count, and **Remove selection**.
+- The path field accepts a typed or pasted path. Press `Enter` or click **Use path**. Relative paths are expanded with `~` but are never resolved before the backend sees them. Pressing `Ctrl+V` while the path field has focus imports an image when the clipboard holds pixels; if the clipboard holds text, it pastes the path text normally.
+- The Scanner accepts several images at once. A multi-selection shows the count and is scanned as one batch; the result selector chooses which image's details are displayed.
+- Choose, paste, drag-and-drop and manual paths all pass through one validation and scan workflow. Choose, paste and manual load auto-start the scan.
+- Invalid, unsupported or unreadable paths show an error banner and leave the previous valid selection untouched.
 - Clipboard imports accept actual image pixel data only; text/HTML/URLs are ignored. `QClipboard.image()`, `QClipboard.pixmap()` and `QMimeData.imageData()` are tried, so screenshots and copied browser images work even on Linux systems whose clipboard data has no filename. Pasted images are saved as application-controlled temporary PNG files with restrictive permissions; old files are cleaned up after 24 hours, and a file still in use is never removed.
 - Scan modes: `standard`, `deep`, `privacy`, `full`.
 - Results are ordered for reading: compact **Privacy Risk**, **Sensitive Data Analysis**, **Location & GPS** (only when GPS data exists), the metadata browser, then file overview, image preview and container analysis.
@@ -175,7 +177,6 @@ Global keyboard shortcuts:
 ![Scanner compact results, dark theme](images/scanner-redesign-dark-compact.png)
 
 Light theme: ![Scanner compact results, light theme](images/scanner-redesign-light-compact.png)
-- Invalid, unsupported, corrupted or inaccessible paths show an error banner and do not crash the page.
 - Scanning is read-only; the original file is never modified.
 
 ### Optional reverse geocoding
@@ -189,7 +190,7 @@ Light theme: ![Scanner compact results, light theme](images/scanner-redesign-lig
 
 ### Privacy Cleaner
 
-- Import methods: Open, Paste, drag-and-drop and manual image path, matching Scanner.
+- The same single image-input area used by the Scanner selects one source image: choose, paste, drag and drop, type a path, or remove the selection.
 - Choose a source image and an output path. The suggested output is
   `<stem>_clean<suffix>` in the default output directory (or beside the source).
 - A non-destructive preview shows the filename, format, dimensions and file size. **Scan source for sensitive metadata** runs a read-only background scan on demand and reports how many sensitive fields were detected and in which categories.
@@ -198,12 +199,17 @@ Light theme: ![Scanner compact results, light theme](images/scanner-redesign-lig
   unchanged.
 - Cleaning always writes a new file. The source is never overwritten.
 - After cleaning, the backend independently verifies the output. The result
-  card shows the removal engine, validation state, byte counts, before/after
-  comparison and the exact verification outcome. A green success banner is used
-  only for exactly `VERIFIED CLEAN`; partial results show a warning banner and
-  the text "not verified clean".
+  card separates the two facts: the header badge reports only whether the
+  cleaning run completed (`CLEANING SUCCEEDED` / `CLEANING FAILED`, neutral or
+  danger), while the **INDEPENDENT VERIFICATION** section reports the exact
+  backend outcome. Only `VERIFIED CLEAN` receives the green verification
+  badge; every partial, remaining-data or failed outcome is labelled
+  `NOT VERIFIED CLEAN`. A green success banner is used only for exactly
+  `VERIFIED CLEAN`.
 - Changing the source, output, profile or custom categories clears the previous
   result so an old outcome cannot be mistaken for the current one.
+- Invalid source paths show an error banner and keep the previous valid
+  selection and output suggestion.
 
 ### Verification
 
@@ -225,9 +231,16 @@ Light theme: ![Scanner compact results, light theme](images/scanner-redesign-lig
 - One corrupt file never aborts the batch.
 - Per-file results appear in a table while the batch runs; the window remains
   responsive.
-- Batch work cannot be cancelled mid-file because the backend exposes no
-  cancellation hook. Closing the window waits for the active worker instead of
-  terminating a thread unsafely.
+- **Cancel batch** requests cooperative cancellation at the next safe
+  checkpoint, which is always between files. The current file is allowed to
+  finish its atomic write; completed results are kept, and the remaining files
+  are reported as cancelled rather than failed.
+- **Resume completed files** uses a local, versioned, job-scoped queue keyed by
+  path + size + modification time plus the operation, profile, categories, scan
+  mode, output directory and relevant options. A scan-only run or a weaker clean
+  cannot suppress a different cleaning job. No metadata is stored.
+- Closing the window still waits for the active worker instead of terminating a
+  thread unsafely.
 - Batch summaries are exported through the backend and are redacted by default.
 
 ### Reports
@@ -417,15 +430,17 @@ size.
 
 ### Batch appears to keep running after closing
 
-Closing waits for the active backend call because the batch processor has no
-cancellation hook. Do not kill the process; allow the current file to finish.
+Closing still waits for the active backend call, because a worker thread cannot
+be terminated safely. Use **Cancel batch** to stop at the next file boundary,
+then close once the current file finishes.
 
 ---
 
 ## 9. Limitations
 
 - The GUI is a desktop front end, not a replacement for the CLI.
-- Batch operations cannot be cancelled mid-file.
+- Cancellation is cooperative: it stops between files, never during an atomic
+  write.
 - HTML report previews are rendered with a Qt-compatible stylesheet; they are
   readable but not pixel-identical to a browser.
 - Metadata coverage, redaction guarantees and verification limits are the
