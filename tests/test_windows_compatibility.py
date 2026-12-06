@@ -101,3 +101,40 @@ def test_case_sensitivity_matches_platform(tmp_path: Path) -> None:
     else:
         # POSIX is case-sensitive: they are distinct entries.
         assert lower.exists() and not upper.exists()
+
+
+def test_file_identity_compares_ctime_only_on_posix(monkeypatch) -> None:
+    """``is_same_entry`` must not require an exact ctime match on Windows.
+
+    Windows reports ``st_ctime`` (creation time) inconsistently between
+    ``os.lstat`` and ``os.fstat`` for the same file (CPython #157671), and its
+    ``st_ino``/``st_dev`` are approximations.  Comparing ctime there would raise
+    a false "file changed" security error; on POSIX the strict ctime check must
+    be preserved because it detects recycled inodes.
+    """
+    from modules.image_validator import FileIdentity
+
+    a = FileIdentity(device=1, inode=42, mode=0o100644, ctime_ns=100)
+    b = FileIdentity(device=1, inode=42, mode=0o100644, ctime_ns=200)
+    different = FileIdentity(device=1, inode=43, mode=0o100644, ctime_ns=100)
+    zero = FileIdentity(device=0, inode=0, mode=0o100644, ctime_ns=100)
+
+    # POSIX semantics: ctime mismatch means a different entry.
+    monkeypatch.setattr("modules.image_validator.os.name", "posix", raising=False)
+    assert a.is_same_entry(b) is False
+    assert a.is_same_entry(different) is False
+    assert a.is_same_entry(FileIdentity(1, 42, 0o100644, 100)) is True
+
+    # Windows semantics: same (device, inode) is enough when IDs are non-zero.
+    monkeypatch.setattr("modules.image_validator.os", _FakeOsName("nt"), raising=False)
+    assert a.is_same_entry(b) is True
+    assert a.is_same_entry(different) is False
+    # Unreliable zero IDs are never treated as "same".
+    assert zero.is_same_entry(FileIdentity(0, 0, 0o100644, 999)) is False
+
+
+class _FakeOsName:
+    """Minimal ``os`` stand-in exposing only ``name`` for the POSIX check."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
