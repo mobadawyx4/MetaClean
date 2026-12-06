@@ -92,15 +92,19 @@ def test_case_sensitivity_matches_platform(tmp_path: Path) -> None:
     lower = tmp_path / "case.jpg"
     upper = tmp_path / "CASE.jpg"
 
+    if os.name == "nt":
+        # Windows is case-insensitive: "case.jpg" *is* the input file, so the
+        # remover must refuse to write over the original (same-file guard).
+        removal = MetadataRemover().clean(source, lower, overwrite_output=True)
+        assert removal.success is False
+        assert any("identical" in e.lower() or "same" in e.lower() for e in removal.errors)
+        assert source.exists()
+        return
+
+    # POSIX is case-sensitive: the two names are distinct entries.
     removal = MetadataRemover().clean(source, lower, overwrite_output=True)
     assert removal.success is True, removal.errors
-
-    if os.name == "nt":
-        # Windows is case-insensitive: the two names refer to the same file.
-        assert lower.exists() and upper.exists()
-    else:
-        # POSIX is case-sensitive: they are distinct entries.
-        assert lower.exists() and not upper.exists()
+    assert lower.exists() and not upper.exists()
 
 
 def test_file_identity_compares_ctime_only_on_posix(monkeypatch) -> None:

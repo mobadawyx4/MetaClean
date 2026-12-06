@@ -32,7 +32,7 @@ def test_supported_types_encode_to_documented_shapes() -> None:
         "day": datetime.date(2024, 5, 6),
         "clock": datetime.time(7, 8, 9),
         "span": datetime.timedelta(seconds=90),
-        "path": Path("/tmp/example.jpg"),
+        "path": Path("example.jpg"),
         "identifier": uuid.UUID(int=1),
         "amount": Decimal("1.50"),
         "levels": {"CRITICAL", "HIGH", "MEDIUM"},
@@ -52,7 +52,7 @@ def test_supported_types_encode_to_documented_shapes() -> None:
     assert parsed["day"] == "2024-05-06"
     assert parsed["clock"] == "07:08:09"
     assert parsed["span"] == 90.0
-    assert parsed["path"] == "/tmp/example.jpg"
+    assert parsed["path"] == str(Path("example.jpg"))
     assert parsed["identifier"] == "00000000-0000-0000-0000-000000000001"
     assert parsed["amount"] == "1.50"
     assert parsed["levels"] == ["CRITICAL", "HIGH", "MEDIUM"]
@@ -78,7 +78,7 @@ def test_encoding_is_deterministic() -> None:
 
 
 def test_json_default_handles_known_types_directly() -> None:
-    assert json_default(Path("/tmp/example.jpg")) == "/tmp/example.jpg"
+    assert json_default(Path("example.jpg")) == str(Path("example.jpg"))
     assert json_default((1, 2)) == [1, 2]
     assert json_default({3, 1, 2}) == [1, 2, 3]
     assert json_default(Decimal("2.5")) == "2.5"
@@ -133,7 +133,7 @@ def test_batch_json_encodes_non_native_values(tmp_path: Path) -> None:
             "format": "JPEG",
             "extra_bytes": b"ABC",
             "extra_date": datetime.date(2024, 1, 2),
-            "extra_path": Path("/tmp/a.jpg"),
+            "extra_path": Path("a.jpg"),
             "extra_set": {"b", "a"},
         }
     ]
@@ -143,7 +143,7 @@ def test_batch_json_encodes_non_native_values(tmp_path: Path) -> None:
 
     assert parsed["results"][0]["extra_bytes"]["$type"] == "bytes"
     assert parsed["results"][0]["extra_date"] == "2024-01-02"
-    assert parsed["results"][0]["extra_path"] == "/tmp/a.jpg"
+    assert parsed["results"][0]["extra_path"] == str(Path("a.jpg"))
     assert parsed["results"][0]["extra_set"] == ["a", "b"]
 
 
