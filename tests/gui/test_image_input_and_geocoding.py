@@ -241,17 +241,18 @@ def test_dashboard_sensitive_findings_are_real(window, qapp, jpeg_with_gps_and_d
     assert window.pages["dashboard"].sensitive_card.value_label.text() == str(report.sensitive_count)
 
 
-def test_cleaner_source_sensitive_scan_is_explicit(window, qapp, jpeg_with_gps_and_date: Path) -> None:
+def test_cleaner_source_analysis_is_automatic(window, qapp, jpeg_with_gps_and_date: Path) -> None:
     window.navigate("cleaner")
     page = window.pages["cleaner"]
     page.load_file(str(jpeg_with_gps_and_date))
     process_events(qapp)
-    assert page.source_scan_button.isEnabled() is True
-    assert "not requested" in page.source_scan_label.text().lower()
-    page.source_scan_button.click()
     assert wait_for(lambda: page._source_scan_runner is None, 15000)
     process_events(qapp)
+    assert page.source_scan_button.isEnabled() is True
+    assert page.source_scan_button.text() == "Re-scan source"
+    assert "analysis complete" in page.source_scan_label.text().lower()
     assert "sensitive" in page.source_scan_label.text().lower()
+    assert page._plan is not None
 
 
 def test_ctrl_v_in_path_field_with_image_imports_image(window, qapp) -> None:

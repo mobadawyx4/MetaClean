@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -97,10 +97,14 @@ class Badge(QLabel):
 
     def set_level(self, level: str) -> None:
         set_property(self, "level", level)
+        # Status is never carried by colour alone; expose text to assistive tech.
+        if self.text():
+            self.setAccessibleName(f"Status: {self.text()}")
 
     def set_badge(self, text: str, level: str) -> None:
         self.setText(text)
         self.set_level(level)
+        self.setAccessibleName(f"Status: {text}" if text else "")
 
 
 class StatusPill(QLabel):
@@ -142,6 +146,79 @@ class SectionHeader(QWidget):
         return widget
 
 
+class ElidedPathLabel(QLabel):
+    """A path label that elides in the middle while keeping the full value.
+
+    The complete path is always available as the tooltip and through the
+    accompanying :class:`PathValue` copy button.  Only the on-screen text is
+    shortened; the underlying path passed to file operations is untouched.
+    """
+
+    def __init__(self, object_name: str = "mono", parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setObjectName(object_name)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(60)
+        self._full = ""
+
+    def set_full_path(self, path: str | None) -> None:
+        self._full = str(path or "")
+        self.setToolTip(self._full)
+        self.setAccessibleName(f"Path: {self._full}")
+        self._update_text()
+
+    def full_path(self) -> str:
+        return self._full
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._update_text()
+
+    def _update_text(self) -> None:
+        if not self._full:
+            self.setText("—")
+            return
+        available = max(40, self.width() - 2)
+        self.setText(self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideMiddle, available))
+
+
+class PathValue(QWidget):
+    """Elided path display with a copy action for the complete value."""
+
+    def __init__(self, path: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.label = ElidedPathLabel(parent=self)
+        self.label.set_full_path(path)
+        layout.addWidget(self.label, 1)
+        self.copy_button = themed_button(
+            "",
+            "copy",
+            role="muted",
+            size=14,
+            variant="ghost",
+            tooltip="Copy the complete path",
+        )
+        self.copy_button.setAccessibleName("Copy the complete path")
+        self.copy_button.setFixedSize(28, 28)
+        self.copy_button.clicked.connect(self._copy)
+        layout.addWidget(self.copy_button, 0)
+
+    def set_path(self, path: str | None) -> None:
+        self.label.set_full_path(path)
+
+    def path(self) -> str:
+        return self.label.full_path()
+
+    def _copy(self) -> None:
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.label.full_path())
+
+
 class Banner(QFrame):
     """Inline information, success, warning or error banner."""
 
@@ -155,6 +232,7 @@ class Banner(QFrame):
         layout.setSpacing(10)
         self.icon_label = QLabel()
         self.icon_label.setFixedSize(20, 20)
+        self.icon_label.setAccessibleName("")
         layout.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
         column = QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
@@ -164,21 +242,42 @@ class Banner(QFrame):
         column.addWidget(self.title_label)
         column.addWidget(self.text_label)
         layout.addLayout(column, 1)
+        self.action_button = QPushButton("")
+        self.action_button.setObjectName("linkButton")
+        self.action_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.action_button.setVisible(False)
+        self.action_button.clicked.connect(self._run_action)
+        layout.addWidget(self.action_button, 0, Qt.AlignmentFlag.AlignTop)
         self.close_button = QPushButton("×")
         self.close_button.setObjectName("iconButton")
         self.close_button.setFixedSize(26, 26)
         self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_button.setAccessibleName("Dismiss message")
+        self.close_button.setToolTip("Dismiss this message")
         self.close_button.clicked.connect(self.hide)
         layout.addWidget(self.close_button, 0, Qt.AlignmentFlag.AlignTop)
 
-    def show_message(self, level: str, title: str, text: str = "") -> None:
+    def _run_action(self) -> None:
+        callback = getattr(self, "_action_callback", None)
+        if callable(callback):
+            callback()
+
+    def show_message(
+        self,
+        level: str,
+        title: str,
+        text: str = "",
+        *,
+        action_text: str = "",
+        action: Optional[Callable[[], None]] = None,
+    ) -> None:
         level = level if level in ("info", "success", "warning", "error") else "info"
         set_property(self, "level", level)
         names = {
             "info": "about",
             "success": "check",
             "warning": "alert",
-            "error": "alert",
+            "error": "error",
         }
         roles = {
             "info": "info",
@@ -190,6 +289,22 @@ class Banner(QFrame):
         self.title_label.setText(title)
         self.text_label.setText(text)
         self.text_label.setVisible(bool(text))
+        level_word = {
+            "info": "Information",
+            "success": "Success",
+            "warning": "Warning",
+            "error": "Error",
+        }[level]
+        self.setAccessibleName(f"{level_word}: {title}")
+        self.setAccessibleDescription(text)
+        self._action_callback = action
+        if action_text and action is not None:
+            self.action_button.setText(action_text)
+            self.action_button.setAccessibleName(action_text)
+            self.action_button.setVisible(True)
+        else:
+            self.action_button.setVisible(False)
+            self.action_button.setText("")
         self.setVisible(True)
 
 
@@ -390,6 +505,8 @@ class RiskSummaryCard(Card):
             self.badge.set_badge("—", "NEUTRAL")
             self.score_label.setText("—")
             self.bar.setValue(0)
+            set_property(self.bar, "risk", "")
+            repolish(self.bar)
             self.narrative.setText("No privacy report was produced.")
             self.detail.setVisible(False)
             return
@@ -397,6 +514,8 @@ class RiskSummaryCard(Card):
         self.badge.set_badge(level, level)
         self.score_label.setText(str(report.risk_score))
         self.bar.setValue(int(report.risk_score))
+        set_property(self.bar, "risk", level)
+        repolish(self.bar)
         self.narrative.setText(report.summary_narrative or "")
         if report.score_explanation:
             self.detail.setText(report.score_explanation)
@@ -522,6 +641,8 @@ class ScannerRiskSummaryCard(Card):
             self.badge.set_badge("—", "NEUTRAL")
             self.score_label.setText("—")
             self.bar.setValue(0)
+            set_property(self.bar, "risk", "")
+            repolish(self.bar)
             self.narrative.setText("No privacy report was produced.")
             self.concerns_title.setVisible(False)
             self.details_toggle.setVisible(False)
@@ -532,6 +653,8 @@ class ScannerRiskSummaryCard(Card):
         self.badge.set_badge(level, level)
         self.score_label.setText(str(report.risk_score))
         self.bar.setValue(int(report.risk_score))
+        set_property(self.bar, "risk", level)
+        repolish(self.bar)
         self.narrative.setText(_short_risk_explanation(report))
 
         concerns = _main_concerns(report)

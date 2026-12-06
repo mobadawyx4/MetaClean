@@ -211,8 +211,11 @@ def test_gps_card_is_compact_until_expanded(
 
     assert card.summary_container.isVisible() is True
     assert card.details_container.isVisible() is False
-    assert card.compact_rows["Latitude"].text() == f"{gps.latitude:.6f}"
-    assert card.compact_rows["Longitude"].text() == f"{gps.longitude:.6f}"
+    # L12: a single, unambiguous default coordinate string.
+    coords = card.compact_rows["Coordinates"].text()
+    assert coords
+    assert "Latitude" not in card.compact_rows
+    assert "Longitude" not in card.compact_rows
     assert card.details_toggle.isVisible() is True
 
     card.details_toggle.click()
@@ -220,6 +223,7 @@ def test_gps_card_is_compact_until_expanded(
     assert card.details_container.isVisible() is True
     assert "Latitude (decimal)" in card._rows
     assert "Longitude (decimal)" in card._rows
+    assert "Formatted coordinates" in card._rows
     assert card.copy_coords_button.isEnabled() is True
     assert card.lookup_button.isEnabled() is False
 

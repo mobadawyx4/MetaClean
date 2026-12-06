@@ -28,7 +28,7 @@ def _sha256(path: Path) -> str:
 def test_version_flag() -> None:
     result = run_cli("--version")
     assert result.returncode == 0
-    assert "MetaClean 2.0.3" in result.stdout
+    assert "MetaClean 2.0.4" in result.stdout
 
 
 def test_info_json_is_machine_readable() -> None:

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QProgressBar,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -47,13 +48,27 @@ class OperationBar(QFrame):
 
         self.local_label = label("Offline by default · opt-in lookup", "faint")
         layout.addWidget(self.local_label, 0)
+
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setObjectName("linkButton")
+        self.cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_button.setAccessibleName("Cancel the current operation")
+        self.cancel_button.setToolTip(
+            "Stop after the current file completes; finished work is kept"
+        )
+        self.cancel_button.setVisible(False)
+        layout.addWidget(self.cancel_button, 0)
         self.set_idle()
 
     def set_idle(self, text: str = "Ready") -> None:
         self.status_label.setText(text)
         self.progress.setVisible(False)
         self.detail_label.setText("")
+        self.cancel_button.setVisible(False)
         set_themed_icon(self.icon_label, "check", "success", 16)
+
+    def set_cancel_available(self, available: bool) -> None:
+        self.cancel_button.setVisible(bool(available))
 
     def set_busy(self, text: str, current: int | None = None, total: int | None = None) -> None:
         self.status_label.setText(text)
@@ -71,14 +86,17 @@ class OperationBar(QFrame):
         self.status_label.setText(text)
         self.progress.setVisible(False)
         self.detail_label.setText("")
+        self.cancel_button.setVisible(False)
         role = {
             "success": "success",
             "warning": "warning",
             "error": "danger",
         }.get(level, "info")
-        icon_name = "check" if level == "success" else (
-            "alert" if level in ("warning", "error") else "about"
-        )
+        icon_name = {
+            "success": "check",
+            "warning": "alert",
+            "error": "error",
+        }.get(level, "about")
         set_themed_icon(self.icon_label, icon_name, role, 16)
 
 
@@ -119,9 +137,7 @@ class Toast(QFrame):
             "warning": "warning",
             "error": "danger",
         }[level]
-        icon_name = "about" if level == "info" else (
-            "check" if level == "success" else "alert"
-        )
+        icon_name = {"info": "about", "success": "check", "warning": "alert", "error": "error"}[level]
         set_themed_icon(self.icon_label, icon_name, role, 17)
         self.message.setText(message)
         self.adjustSize()

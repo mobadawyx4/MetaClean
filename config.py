@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 # Application Info
 APP_NAME = "MetaClean"
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.0.4"
 APP_DESCRIPTION = "Comprehensive Image Metadata Scanner, Privacy Risk Analyzer, and Sanitizer CLI"
 
 # Exit Codes
@@ -76,6 +76,15 @@ SCAN_MODE_DESCRIPTIONS: Dict[str, str] = {
         "Everything in --deep plus -ee embedded-file extraction. This is the "
         "slowest and most exhaustive mode."
     ),
+}
+
+# Short, UI-friendly summaries.  Detailed help remains in
+# ``SCAN_MODE_DESCRIPTIONS`` and is surfaced through tooltips.
+SCAN_MODE_SUMMARIES: Dict[str, str] = {
+    "standard": "Fast classic tag extraction.",
+    "deep": "Structured XMP/IPTC, raw values and container checks.",
+    "privacy": "Deep extraction with a privacy-focused report.",
+    "full": "Deep extraction plus embedded files. Slowest.",
 }
 
 # Supported Image Formats and Extensions
@@ -481,7 +490,14 @@ def find_exiftool() -> Tuple[Optional[str], Optional[str]]:
                     capture_output=True,
                     text=True,
                     timeout=5,
-                    check=False
+                    check=False,
+                    # Suppress the console flash when the GUI (python.exe)
+                    # probes ExifTool on Windows; 0 elsewhere.
+                    creationflags=(
+                        getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                        if os.name == "nt"
+                        else 0
+                    ),
                 )
                 if res.returncode == 0:
                     ver = res.stdout.strip()

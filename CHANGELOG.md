@@ -4,6 +4,127 @@ All notable changes to MetaClean are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic
 versioning.
 
+## [2.0.4] — Unreleased
+
+This release refines the desktop experience identified by the independent UI/UX
+review. The CLI, backend behaviour, supported formats, profiles, categories,
+scan-mode semantics, cleaning plans, verification, reports and security
+protections are unchanged.
+
+### Fixed
+
+- A scan that rejects every selected file no longer reports success. The
+  Scanner shows accurate scanned, rejected and unreadable counts, and the
+  status bar reports an error or warning — never a green check — when nothing
+  could be read.
+- One invalid file in a multi-file selection no longer discards the whole
+  selection: valid files are kept and the skipped files are listed.
+- The status bar no longer flashes a green “Ready” after a failure. The last
+  meaningful outcome stays visible until the next operation starts.
+- Warning and error banners now use distinct icons (triangle vs. octagon) and
+  accessible descriptions, so severity never relies on colour alone.
+- Workflow steps mark the current step and completed steps instead of looking
+  identical.
+- Cleaner results offer real next steps: **Verify output** (opens Verification
+  with the output and original), **Create report**, **Clean another image** and
+  **Open output folder**.
+- The report HTML preview follows the active light/dark theme, and the JSON
+  preview uses a monospace font.
+- File dialogs reopen in the last-used folder, remembered safely across
+  sessions (only the folder path is stored, and it is validated before use).
+- GPS data shows one unambiguous default coordinate string; raw latitude,
+  longitude and formatted values stay in the expandable details.
+- Typography was lifted to a consistent 9pt minimum so security warnings and
+  finding details are no longer rendered in tiny text.
+- Brand and warning colours were separated into distinct hues; every semantic
+  status colour (brand, info, success, warning, error, and low/medium/high/
+  critical risk) is now visually distinct.
+- Sensitive findings use a bounded list with a **Show all findings** expander
+  instead of a fixed inner scrollbar that fought the page scroll.
+- Preview decoding is debounced during window resizing so a resize drag never
+  queues a decode per pixel.
+- Single- and batch-scans expose a cooperative **Cancel** in the status bar
+  that stops after the current file and keeps completed work. A single clean is
+  one atomic write and cannot be cancelled part-way; the UI now says so.
+- Internal jargon in the About and Settings copy (“backend”, “fail closed”,
+  allowlist) was replaced with plain-language explanations.
+- Sidebar labels now match their destinations: **Batch Processing** replaces
+  “Protection” and **Reports** replaces “Performance”. The cleaning group uses
+  real chevron icons from the existing icon set instead of text glyphs.
+- Duplicate feedback channels are gone. A finished operation is reported once
+  in the OperationBar, while the page keeps its detailed inline banner. A
+  transient toast is only used when a warning arrives while another operation
+  is still running.
+- The Privacy Cleaner analyzes the selected source automatically, shows the
+  deterministic cleaning plan before execution, disables **Clean** until a
+  current plan exists, and explains why execution is unavailable. Plans are
+  invalidated when the source, output, profile or categories change, and stale
+  plans are rechecked against source identity before any write.
+- The Scanner uses short mode summaries with full descriptions in tooltips, and
+  restores the user's saved default scan mode instead of always starting at the
+  first entry. Changing the mode is persisted.
+- Image-input validation now produces one clear, actionable error per problem.
+  The Scanner reuses the shared validation instead of maintaining a duplicate
+  copy; backend validation remains authoritative.
+- Batch cancellation feedback distinguishes succeeded, failed, skipped and
+  not-started files using the backend counters, and states that cancellation
+  happens between files.
+- Batch results no longer describe merely processed files as verified. The
+  per-file table distinguishes **Verified clean**, **Needs review**, **Failed**,
+  **Scanned** and **Skipped**, and lists failed and review-needed rows first.
+  The summary banner only reports success when every applicable cleaned output
+  was independently verified clean.
+- Changing a scan mode, profile or cleaning option no longer silently discards
+  the previous result. Results stay visible but are labelled **Results from
+  previous settings**, with an explicit re-run action; a new operation or a
+  different source clears them. Report previews in this state cannot be
+  exported until regenerated.
+- Pasting an image now shows a persistent notice and a **Clipboard image —
+  pixels only** source label. MetaClean states that a pasted copy cannot reveal
+  the original file's hidden metadata and offers a **Choose original file**
+  action instead of implying that a clipboard scan covers the original.
+- Clipboard imports are never suggested as cleaning or report output locations;
+  cleaned copies and reports default to Pictures, Downloads, Documents or the
+  home folder. Temporary-clipboard cleanup only removes MetaClean's own
+  `clipboard-*.png` regular files, never user outputs, unrelated files or
+  symlinks.
+- Light-theme text, accents, muted labels and focus states were retuned for
+  WCAG AA contrast while keeping the existing warm identity. The dark theme's
+  muted text was raised to a readable contrast level without changing its
+  palette.
+- Keyboard focus is now visible on buttons, navigation, checkboxes and tables
+  through a theme-aware focus ring instead of relying on the platform default.
+- Risk progress bars are colour-coded by severity (critical, high, medium, low,
+  informational) instead of using one accent colour.
+- The Dashboard no longer repeats session totals in a second summary card; the
+  four stat cards are the single source of truth.
+- Long output paths elide in the middle, keep the full path in the tooltip and
+  provide a copy action without truncating the path used for file operations.
+- The workflow strip is marked and styled as informational rather than
+  interactive, and the theme toggle has an accessible name, dynamic tooltip and
+  `Ctrl+Shift+T` shortcut.
+- Background task threads stop even when the GUI thread is waiting for them
+  during shutdown, preventing a close-time deadlock and stale modal dialog.
+
+### Tests
+
+- Added focused regression coverage for navigation labels, theme-toggle
+  accessibility, single-channel feedback, informational workflow steps,
+  dashboard de-duplication, automatic cleaner plan generation and stale-plan
+  refusal, scan-mode persistence, batch cancellation wording, elided path
+  copying, stale-result preservation with re-run actions, mixed batch outcome
+  classification and review-first ordering, clipboard limitation messaging, and
+  clipboard cleanup that cannot delete user outputs, unrelated files or
+  symlinks. Existing tests were extended, not removed or weakened.
+
+### Documentation
+
+- Captured genuine 2.0.4 screenshots of the Dashboard, Scanner, Privacy Cleaner,
+  Batch Processing, Reports and Settings from the running application, and
+  refreshed the existing Scanner and Reports captures so their navigation
+  reflects the corrected sidebar labels. README and `docs/GUI.md` reference the
+  new images.
+
 ## [2.0.3] — Unreleased
 
 This release is a focused GUI consolidation and status-clarity pass. It keeps

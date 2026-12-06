@@ -34,6 +34,7 @@ import config
 from metaclean_gui.labels import human_bytes
 from metaclean_gui.util import (
     button,
+    default_dialog_directory,
     label,
     repolish,
     save_clipboard_image,
@@ -74,6 +75,10 @@ class ImageInput(QFrame):
         self.multi = bool(multi)
         self._paths: List[str] = []
         self.last_error: Optional[tuple[str, str]] = None
+        self.last_rejected: List[str] = []
+        # Optional callable(selected_path) -> remembered_folder.  Passing an
+        # empty string returns the remembered folder without changing it (L6).
+        self._remember_dir = None
         self._title = title
         self._hint = hint
         self._empty_title = empty_title or (
@@ -283,6 +288,11 @@ class ImageInput(QFrame):
                 self, "Choose an image", start, image_filter()
             )
         if selected:
+            if self._remember_dir is not None:
+                try:
+                    self._remember_dir(selected[0])
+                except Exception:
+                    pass
             self._accept_paths(selected)
 
     def paste_image(self) -> Optional[Path]:
@@ -356,52 +366,106 @@ class ImageInput(QFrame):
     # Validation and display
     # ------------------------------------------------------------------
     def _accept_paths(self, paths: Iterable[str]) -> bool:
+        normalized, error, rejected = self.validate_paths(
+            paths, partial=self.multi
+        )
+        if error is not None:
+            self.last_error = error
+            self.validation_failed.emit(*error)
+            return False
+        self.last_error = None
+        self.set_paths(normalized)
+        if rejected:
+            # M6: keep the valid files and report the rejected ones instead of
+            # discarding the whole selection.
+            names = ", ".join(rejected[:6])
+            if len(rejected) > 6:
+                names += f", +{len(rejected) - 6} more"
+            self.last_rejected = list(rejected)
+            self.validation_failed.emit(
+                "Some files were skipped",
+                f"{len(rejected)} file(s) could not be added and were skipped: {names}. "
+                "Choose readable JPEG, PNG, WebP, TIFF or BMP images.",
+            )
+        else:
+            self.last_rejected = []
+        self.user_selected.emit(list(self._paths))
+        return True
+
+    def validate_paths(
+        self, paths: Iterable[str], *, partial: bool = False
+    ) -> tuple[List[str], Optional[tuple[str, str]], List[str]]:
+        """Validates candidate paths without changing the current selection.
+
+        This is the single presentation-level validation used by every entry
+        point (file picker, drop, clipboard and typed path) and by pages that
+        set a path programmatically.  Backend validation remains authoritative.
+
+        Returns ``(accepted, error, rejected)``.  With ``partial`` (used for
+        multi-image selection), valid files are kept while invalid ones are
+        returned in ``rejected`` so one bad file never discards the rest.  A
+        single-image flow stays all-or-nothing and reports the first error.
+        """
         normalized: List[str] = []
+        rejected: List[str] = []
+        first_error: Optional[tuple[str, str]] = None
         for raw in paths:
             text = str(raw or "").strip()
+            if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+                text = text[1:-1].strip()
             if not text:
                 continue
             candidate = Path(text).expanduser()
             error = self._validate(candidate)
             if error is not None:
-                title, message = error
-                self.last_error = (title, message)
-                self.validation_failed.emit(title, message)
-                return False
+                if not partial:
+                    return ([], error, [])
+                rejected.append(candidate.name or str(candidate))
+                if first_error is None:
+                    first_error = error
+                continue
             normalized.append(str(candidate))
         if not normalized:
-            self.last_error = ("No image selected", "Choose an image before continuing.")
-            self.validation_failed.emit(*self.last_error)
-            return False
+            return (
+                [],
+                first_error
+                or (
+                    "No image selected",
+                    "Choose a JPEG, PNG, WebP, TIFF or BMP image before continuing.",
+                ),
+                rejected,
+            )
         if not self.multi:
             normalized = normalized[:1]
-        self.last_error = None
-        self.set_paths(normalized)
-        self.user_selected.emit(list(self._paths))
-        return True
+        return (normalized, None, rejected)
 
     def _validate(self, candidate: Path) -> Optional[tuple[str, str]]:
         if not candidate.exists():
             return (
                 "Image path not found",
-                f"The path does not exist: {candidate}",
+                "That path does not exist. Check the spelling, or choose the image "
+                "with the file picker.",
             )
         if not candidate.is_file():
             return (
                 "Not a file",
-                "The selected path is a directory or another non-file entry. "
-                "Choose an image file.",
+                "The selected path is a folder or another non-file entry. "
+                "Choose a JPEG, PNG, WebP, TIFF or BMP image file.",
             )
+        supported = ", ".join(sorted(ext.lstrip(".").upper() for ext in config.SUPPORTED_EXTENSIONS))
         if candidate.suffix.lower() not in config.SUPPORTED_EXTENSIONS:
-            supported = ", ".join(sorted(config.SUPPORTED_EXTENSIONS))
             return (
                 "Unsupported image format",
-                f"Supported extensions are: {supported}.",
+                f"“{candidate.name}” is not a supported image. Choose one of: {supported}.",
             )
         try:
             size = candidate.stat().st_size
         except OSError as exc:
-            return ("Image cannot be read", f"The file could not be read: {exc.strerror or exc}.")
+            return (
+                "Image cannot be read",
+                f"The file could not be read ({exc.strerror or exc}). Check that it still "
+                "exists and that you have permission to open it.",
+            )
         if size > config.MAX_FILE_SIZE_BYTES:
             return (
                 "Image is too large",
@@ -409,11 +473,12 @@ class ImageInput(QFrame):
                 f"{human_bytes(config.MAX_FILE_SIZE_BYTES)}.",
             )
         if size == 0:
-            return ("Image cannot be read", "The file is empty.")
+            return ("Image cannot be read", "The file is empty. Choose a different image.")
         if not os.access(candidate, os.R_OK):
             return (
                 "Image cannot be read",
-                "The file exists but cannot be read with the current permissions.",
+                "The file exists but cannot be read with the current permissions. "
+                "Check the file permissions or choose another image.",
             )
         return None
 
@@ -421,7 +486,14 @@ class ImageInput(QFrame):
         if self._paths:
             first = Path(self._paths[0])
             return str(first.parent if first.is_file() else first)
-        return str(Path.cwd())
+        if self._remember_dir is not None:
+            try:
+                remembered = self._remember_dir("")
+            except Exception:
+                remembered = ""
+            if remembered:
+                return remembered
+        return default_dialog_directory()
 
     def _on_text_changed(self, text: str) -> None:
         self.use_path_button.setEnabled(bool(text.strip()) and self.isEnabled())

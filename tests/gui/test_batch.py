@@ -90,7 +90,7 @@ def test_batch_clean_preserves_inputs_and_verifies(
     assert {p.name: _sha256(p) for p in (first, second)} == before
 
 
-def test_batch_results_are_invalidated_when_options_change(
+def test_batch_keeps_summary_but_marks_stale_when_options_change(
     window, qapp, tmp_path: Path, jpeg_with_gps_and_date: Path
 ) -> None:
     batch_dir = tmp_path / "batch-stale"
@@ -103,7 +103,28 @@ def test_batch_results_are_invalidated_when_options_change(
     page.recursive_check.setChecked(True)
     process_events(qapp)
 
+    # H7: option changes keep the summary visible but mark it as stale.
+    assert page._summary is not None
+    assert page._results_stale is True
+    assert page.summary_card.isVisible() is True
+    assert page.banner.title_label.text() == "Results from previous settings"
+    assert page.banner.action_button.isVisible() is True
+
+
+def test_batch_clears_summary_when_input_changes(
+    window, qapp, tmp_path: Path, jpeg_with_gps_and_date: Path
+) -> None:
+    batch_dir = tmp_path / "batch-stale-input"
+    batch_dir.mkdir()
+    shutil.copy2(jpeg_with_gps_and_date, batch_dir / "image.jpg")
+
+    page = _run_scan_batch(window, qapp, batch_dir)
+    assert page._summary is not None
+
+    # A different input subject is a new batch: clear the previous summary.
+    page._on_input_paths_changed([str(batch_dir)])
+    process_events(qapp)
+
     assert page._summary is None
     assert page.summary_card.isVisible() is False
-    assert page.table_card.isVisible() is False
     assert page.banner.title_label.text() == "Previous batch results cleared"

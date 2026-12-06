@@ -64,6 +64,7 @@ class VerificationPage(BasePage):
         self.runner: Optional[TaskRunner] = None
         self._busy = False
         self._has_result = False
+        self._result_stale = False
         self._custom_boxes: Dict[str, QCheckBox] = {}
 
         self.toolbar = self._build_toolbar()
@@ -92,6 +93,7 @@ class VerificationPage(BasePage):
         self.add(self.stack, 1)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         self._set_busy(False)
+        self._wire_dialog_dirs()
 
     # ------------------------------------------------------------------
     def _build_toolbar(self) -> Card:
@@ -106,11 +108,14 @@ class VerificationPage(BasePage):
         index = self.mode_combo.findData(self.settings.default_scan_mode())
         if index >= 0:
             self.mode_combo.setCurrentIndex(index)
+        self.mode_combo.setAccessibleName("Verification scan mode")
         top.addWidget(label("Scan mode", "muted"))
         top.addWidget(self.mode_combo)
         self.verify_button = themed_button(
-            "Verify", "verify", role="onPrimary", size=16, variant="primary"
+            "Verify", "verify", role="onPrimary", size=16, variant="primary",
+            tooltip="Re-open and re-scan the image independently; nothing prior is trusted.",
         )
+        self.verify_button.setAccessibleName("Verify image independently")
         self.verify_button.clicked.connect(self.start_verify)
         top.addWidget(self.verify_button)
         card.add_layout(top)
@@ -131,6 +136,7 @@ class VerificationPage(BasePage):
         self.profile_combo.addItem("All categories (no profile)", "")
         for key, name in services.profile_choices():
             self.profile_combo.addItem(name, key)
+        self.profile_combo.setAccessibleName("Verification expectation profile")
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
         profile_row.addWidget(self.profile_combo, 1)
         card.add_layout(profile_row)
@@ -170,8 +176,8 @@ class VerificationPage(BasePage):
                 str(config.METADATA_CATEGORIES.get(key, {}).get("description", ""))
             )
             box.toggled.connect(
-                lambda _checked: self._invalidate_result(
-                    "Verification targets changed. Run a new verification."
+                lambda _checked: self._mark_result_stale(
+                    "Verification targets changed. These results came from the previous selection."
                 )
             )
             self._custom_boxes[key] = box
@@ -191,11 +197,15 @@ class VerificationPage(BasePage):
     def _on_profile_changed(self) -> None:
         self.custom_card.setVisible(self.profile_combo.currentData() == "custom")
         self._update_buttons()
-        self._invalidate_result("Verification options changed. Run a new verification.")
+        self._mark_result_stale(
+            "Verification options changed. These results came from the previous profile."
+        )
 
     def _on_compare_toggled(self, checked: bool) -> None:
         self.original_selector.setVisible(checked)
-        self._invalidate_result("Comparison options changed. Run a new verification.")
+        self._mark_result_stale(
+            "Comparison options changed. These results came from the previous comparison."
+        )
 
     def _on_input_paths_changed(self, _paths) -> None:
         self._update_buttons()
@@ -206,9 +216,12 @@ class VerificationPage(BasePage):
         self._invalidate_result("The original image changed. Run a new verification.")
 
     def _on_mode_changed(self) -> None:
-        self._invalidate_result("Scan mode changed. Run a new verification.")
+        self._mark_result_stale(
+            "Scan mode changed. These results came from the previous scan mode."
+        )
 
     def _invalidate_result(self, reason: str = "") -> None:
+        self._result_stale = False
         if not self._has_result:
             return
         self._has_result = False
@@ -218,6 +231,19 @@ class VerificationPage(BasePage):
         self._update_empty_state()
         if reason:
             self.banner.show_message("info", "Previous verification cleared", reason)
+
+    def _mark_result_stale(self, reason: str) -> None:
+        """Keep the previous verification visible but label it as old."""
+        if not self._has_result:
+            return
+        self._result_stale = True
+        self.banner.show_message(
+            "warning",
+            "Results from previous settings",
+            reason + " Run a new verification to refresh them.",
+            action_text="Re-run verification",
+            action=self.start_verify,
+        )
 
     def _update_empty_state(self) -> None:
         if self._busy:
@@ -296,6 +322,7 @@ class VerificationPage(BasePage):
         self.banner.setVisible(False)
         self.stack.setCurrentIndex(1)
         self._has_result = False
+        self._result_stale = False
         clear_layout(self.result_body)
         progress_card = Card(tone="soft")
         progress_card.body.addWidget(label("Verification in progress…", "sectionTitle"))
@@ -388,7 +415,13 @@ class VerificationPage(BasePage):
             if summary_item.detected
         ]
         summary.add_row("Remaining categories", ", ".join(detected) if detected else "None detected")
-        summary.add_row("Legacy status", report.status.value)
+        legacy = {
+            "PASS": "Passed",
+            "FAIL": "Failed",
+            "WARNING": "Needs review",
+            "INCOMPLETE": "Incomplete",
+        }.get(str(report.status.value).upper(), str(report.status.value).replace("_", " ").title())
+        summary.add_row("Overall check", legacy)
         self.result_body.addWidget(summary)
 
         if report.summary_message:

@@ -87,10 +87,12 @@ class BatchTableModel(QAbstractTableModel):
             return int(Qt.AlignmentFlag.AlignCenter)
         if role == Qt.ItemDataRole.ForegroundRole and column == 1:
             status = str(row.get("status", ""))
-            if status == "Processed":
+            if status in ("Verified clean", "Scanned"):
                 return QColor(theme.current_theme().success)
             if status == "Failed":
                 return QColor(theme.current_theme().danger)
+            if status == "Needs review":
+                return QColor(theme.current_theme().warning)
             if status == "Skipped":
                 return QColor(theme.current_theme().faint)
             return QColor(theme.current_theme().warning)
@@ -114,6 +116,27 @@ class BatchTableModel(QAbstractTableModel):
 
     def rows(self) -> List[Dict[str, Any]]:
         return list(self._rows)
+
+    def sort_needing_review_first(self) -> None:
+        """Put failed and needs-review files at the top of the table."""
+        priority = {
+            "Failed": 0,
+            "Incomplete": 1,
+            "Needs review": 2,
+            "Processed": 3,
+            "Scanned": 3,
+            "Verified clean": 4,
+            "Skipped": 5,
+        }
+        if not self._rows:
+            return
+        ordered = sorted(
+            enumerate(self._rows),
+            key=lambda pair: (priority.get(str(pair[1].get("status", "")), 3), pair[0]),
+        )
+        self.beginResetModel()
+        self._rows = [row for _index, row in ordered]
+        self.endResetModel()
 
 
 class BatchPage(BasePage):
@@ -143,6 +166,7 @@ class BatchPage(BasePage):
         self._ready = False
         self._cancel_event: Optional[threading.Event] = None
         self._queue: Optional[BatchQueue] = None
+        self._results_stale = False
 
         self.toolbar = self._build_toolbar()
         self.add(self.toolbar)
@@ -249,6 +273,7 @@ class BatchPage(BasePage):
         self.follow_symlinks_check.toggled.connect(self._on_job_option_changed)
         self.resume_check.toggled.connect(self._on_job_option_changed)
         self.max_files_spin.valueChanged.connect(self._on_job_option_changed)
+        self._wire_dialog_dirs()
         self._ready = True
 
     # ------------------------------------------------------------------
@@ -368,9 +393,9 @@ class BatchPage(BasePage):
         card.add(self.symlink_note)
         card.add(
             label(
-                "Batch work cannot be cancelled mid-file because the backend has no cancellation "
-                "hook. The window stays responsive and closing waits for the active worker instead "
-                "of terminating it unsafely.",
+                "Cancel stops the batch after the current file finishes its atomic write, so "
+                "no output is ever left half-written. The window stays responsive and closing "
+                "waits for the active worker instead of terminating it unsafely.",
                 "faint",
                 wrap=True,
             )
@@ -384,7 +409,9 @@ class BatchPage(BasePage):
         self._refresh_profile()
         self._update_buttons()
         self._update_empty_state()
-        self._invalidate_results("Batch settings changed. Run a new batch to refresh results.")
+        self._mark_results_stale(
+            "Batch settings changed. These results came from the previous options."
+        )
 
     def _on_input_paths_changed(self, _paths) -> None:
         self._update_buttons()
@@ -398,10 +425,14 @@ class BatchPage(BasePage):
 
     def _on_profile_changed(self) -> None:
         self._refresh_profile()
-        self._invalidate_results("The cleaning profile changed. Run a new batch to refresh results.")
+        self._mark_results_stale(
+            "The cleaning profile changed. These results came from the previous profile."
+        )
 
     def _on_job_option_changed(self, *_args) -> None:
-        self._invalidate_results("Batch options changed. Run a new batch to refresh results.")
+        self._mark_results_stale(
+            "Batch options changed. These results came from the previous settings."
+        )
 
     def refresh_profiles(self) -> None:
         """Rebuilds the profile list after presets were added or removed."""
@@ -472,6 +503,7 @@ class BatchPage(BasePage):
         self._update_empty_state()
 
     def _invalidate_results(self, reason: str = "") -> None:
+        self._results_stale = False
         if not self._ready:
             return
         had_results = self._summary is not None or self.table_model.rowCount() > 0
@@ -489,6 +521,21 @@ class BatchPage(BasePage):
         self._update_empty_state()
         if reason:
             self.banner.show_message("info", "Previous batch results cleared", reason)
+
+    def _mark_results_stale(self, reason: str) -> None:
+        """Keep the last batch summary visible but label it as old."""
+        if not self._ready:
+            return
+        if self._summary is None and self.table_model.rowCount() == 0:
+            return
+        self._results_stale = True
+        self.banner.show_message(
+            "warning",
+            "Results from previous settings",
+            reason + " Run a new batch to refresh the results.",
+            action_text="Re-run batch",
+            action=self.start_batch,
+        )
 
     def _update_empty_state(self) -> None:
         if self._summary is not None or self.table_model.rowCount() > 0:
@@ -617,6 +664,7 @@ class BatchPage(BasePage):
         self.summary_card.setVisible(False)
         self.report_card.setVisible(False)
         self._summary = None
+        self._results_stale = False
         self.table_model.clear()
         self.table_card.setVisible(True)
         self.progress_card.setVisible(True)
@@ -625,7 +673,7 @@ class BatchPage(BasePage):
         self.progress_detail.setText("")
         self._set_busy(True)
 
-        scan_mode = "standard"
+        scan_mode = self.settings.default_scan_mode()
 
         def work(progress, file_progress):
             return services.run_batch(
@@ -647,11 +695,16 @@ class BatchPage(BasePage):
             )
 
         self.runner = TaskRunner(work, self)
+        # Share the batch's cancel event so both the in-page Cancel button and
+        # the global status-bar Cancel stop at the same safe checkpoint.
+        self.runner.share_cancel_event(self._cancel_event)
         self.runner.progress.connect(self._on_progress)
         self.runner.file_progress.connect(self._on_file_progress)
         self.runner.finished.connect(self._on_finished)
         self.runner.failed.connect(self._on_failed)
         self.runner.start()
+        if hasattr(self.window(), "set_cancel_runner"):
+            self.window().set_cancel_runner(self.runner)
 
     def cancel_batch(self) -> None:
         """Requests cooperative cancellation at the next safe checkpoint."""
@@ -675,39 +728,94 @@ class BatchPage(BasePage):
 
     def _on_finished(self, summary) -> None:
         self._summary = summary
+        self._results_stale = False
         action = "Batch scan" if summary.scan_only else "Batch clean"
         self.session.record_batch(summary, action)
         self._set_busy(False)
         self.progress_card.setVisible(False)
+        self.table_model.sort_needing_review_first()
         self._render_summary(summary)
+        skipped = (
+            summary.skipped_duplicates
+            + summary.skipped_symlinks
+            + summary.skipped_queue
+        )
+        needs_review = services.batch_needs_review_count(summary)
+        applicable = sum(
+            1
+            for item in summary.file_results
+            if not item.skipped and item.removal_status == "COMPLETED"
+        )
         if summary.cancelled:
             self.controller.end("Batch cancelled", "warning")
             self.banner.show_message(
                 "warning",
                 "Batch cancelled safely",
-                f"{summary.processed_count} file(s) completed before cancellation; "
-                f"{summary.cancelled_count} were not started. Completed results were kept.",
+                f"Verified clean: {summary.verified_clean_count}. "
+                f"Needs review: {needs_review}. "
+                f"Failed: {summary.failure_count}. "
+                f"Skipped: {skipped} (duplicates {summary.skipped_duplicates}, "
+                f"symlinks {summary.skipped_symlinks}, already completed {summary.skipped_queue}). "
+                f"Not started because of the cancellation: {summary.cancelled_count}. "
+                "Cancellation happens between files, so no output was left half-written; "
+                "completed results were kept.",
             )
         elif summary.failure_count:
             self.controller.end(f"Batch finished with {summary.failure_count} failure(s)", "warning")
             self.banner.show_message(
                 "warning",
                 "Batch finished with failures",
-                f"{summary.failure_count} file(s) could not be processed. Review the per-file table.",
+                f"Verified clean: {summary.verified_clean_count}. "
+                f"Needs review: {needs_review}. Failed: {summary.failure_count}. "
+                f"Skipped: {skipped}. Review the per-file table; failed and "
+                "needs-review files are listed first.",
+            )
+        elif not summary.scan_only and needs_review:
+            self.controller.end("Batch finished — review required", "warning")
+            self.banner.show_message(
+                "warning",
+                "Batch complete — review required",
+                f"Verified clean: {summary.verified_clean_count} of {applicable} "
+                f"cleaned file(s). Needs review: {needs_review}. "
+                "These files were processed, but independent verification did not "
+                "confirm them as clean. Review the table before sharing the output.",
+            )
+        elif not summary.scan_only and applicable == 0:
+            self.controller.end("Batch finished — nothing verified", "warning")
+            self.banner.show_message(
+                "warning",
+                "No cleaned files were verified",
+                "No applicable cleaned output was produced, so the batch cannot be "
+                f"reported as verified clean. Failed: {summary.failure_count}. "
+                f"Skipped: {skipped}.",
+            )
+        elif not summary.scan_only and summary.verified_clean_count < applicable:
+            self.controller.end("Batch finished — verification incomplete", "warning")
+            self.banner.show_message(
+                "warning",
+                "Batch complete — verification incomplete",
+                f"Verified clean: {summary.verified_clean_count} of {applicable} "
+                f"cleaned file(s). Needs review: {needs_review}. "
+                "Only files confirmed by the backend are labelled verified clean.",
             )
         else:
             self.controller.end("Batch finished", "success")
-            skipped = (
-                summary.skipped_duplicates
-                + summary.skipped_symlinks
-                + summary.skipped_queue
-            )
             suffix = f" · {skipped} skipped" if skipped else ""
-            self.banner.show_message(
-                "success",
-                "Batch complete",
-                f"Processed {summary.processed_count} of {summary.total_found} discovered file(s){suffix}.",
-            )
+            if summary.scan_only:
+                self.banner.show_message(
+                    "success",
+                    "Batch scan complete",
+                    f"Scanned {summary.success_count} of {summary.total_found} "
+                    f"discovered file(s){suffix}. No files were written.",
+                )
+            else:
+                self.banner.show_message(
+                    "success",
+                    "Batch complete and verified clean",
+                    f"Verified clean: {summary.verified_clean_count} of {applicable} "
+                    f"cleaned file(s){suffix}. Every applicable output passed "
+                    "independent verification.",
+                )
         self._suggest_report_path()
         self.report_card.setVisible(self._summary is not None)
 
@@ -725,15 +833,17 @@ class BatchPage(BasePage):
         clear_layout(self.summary_body)
         self.summary_card.setVisible(True)
         self.summary_body.addWidget(label("BATCH SUMMARY", "eyebrow"))
+        needs_review = services.batch_needs_review_count(summary)
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(12)
         cards = [
             ("Discovered", str(summary.total_found), "images found (symlinks excluded)", "batch"),
-            ("Processed", str(summary.processed_count), "attempted", "check"),
-            ("Succeeded", str(summary.success_count), "per-file success", "verify"),
-            ("Failed", str(summary.failure_count), "isolated failures", "alert"),
+            ("Processed", str(summary.processed_count), "attempted: succeeded + failed", "check"),
+            ("Verified clean", str(summary.verified_clean_count), "backend-confirmed only", "shield"),
+            ("Needs review", str(needs_review), "processed but not verified clean", "alert"),
+            ("Failed", str(summary.failure_count), "isolated failures", "error"),
             (
                 "Skipped",
                 str(summary.skipped_duplicates + summary.skipped_symlinks + summary.skipped_queue),
@@ -741,11 +851,19 @@ class BatchPage(BasePage):
                 + (f" · queue {summary.skipped_queue}" if summary.skipped_queue else ""),
                 "filter",
             ),
-            ("Verified clean", str(summary.verified_clean_count), "exact outcome", "shield"),
             ("Sensitive remains", str(summary.sensitive_remaining_count), "needs review", "alert"),
             ("Partially cleaned", str(summary.partially_cleaned_count), "review required", "clean"),
             ("Bytes stripped", human_bytes(summary.total_bytes_saved), "total", "clean"),
         ]
+        if summary.cancelled:
+            cards.append(
+                (
+                    "Not started",
+                    str(summary.cancelled_count),
+                    "cancelled between files",
+                    "alert",
+                )
+            )
         for index, (title, value, hint, icon_name) in enumerate(cards):
             card = StatCard(title, value, hint, icon_name)
             grid.addWidget(card, index // 3, index % 3)
@@ -760,7 +878,7 @@ class BatchPage(BasePage):
                 f"Skipped symlinks: {summary.skipped_symlinks} · "
                 f"Skipped duplicates: {summary.skipped_duplicates} · "
                 f"Skipped by queue: {summary.skipped_queue} · "
-                f"Cancelled before start: {summary.cancelled_count}",
+                f"Not started (cancelled): {summary.cancelled_count}",
                 "muted",
                 wrap=True,
             )

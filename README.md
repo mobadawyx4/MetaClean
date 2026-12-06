@@ -4,7 +4,7 @@
 
 MetaClean is an **Image Metadata Intelligence, Privacy Analysis, and Sanitization Platform** with both a **desktop graphical interface (GUI)** and a **command-line interface (CLI)**. It inspects image metadata, explains the privacy exposure, removes selected metadata into a new copy, independently verifies the result, and produces privacy-conscious reports.
 
-**Python 3.10+** · **PySide6 desktop GUI** · **ExifTool backend with Pillow fallback** · **Version 2.0.3** · **MIT License**
+**Python 3.10+** · **PySide6 desktop GUI** · **ExifTool backend with Pillow fallback** · **Version 2.0.4** · **MIT License**
 
 ## 1. Introduction
 
@@ -26,7 +26,7 @@ The GUI and CLI share the same backend modules. The CLI remains the authoritativ
 
 The latest desktop redesign uses graphite surfaces, a warm amber accent, grouped sidebar navigation, a stepped workflow strip, and rounded cards in both themes.
 
-![MetaClean desktop dashboard in dark theme](docs/images/gui-dark-dashboard.png)
+![MetaClean desktop dashboard in dark theme](docs/images/gui-2.0.4-dashboard.png)
 
 *MetaClean Desktop — dark theme dashboard populated with real session data.*
 
@@ -112,6 +112,16 @@ MetaClean is a cybersecurity graduation project focused on the metadata that cam
 ## 5. Screenshots
 
 All screenshots below are captured from the running desktop application, not mockups or generated illustrations. The sample image uses fictional camera and author values.
+
+### Application pages (2.0.4)
+
+| Dashboard | Metadata Scanner |
+| --- | --- |
+| ![Dashboard with real session counters](docs/images/gui-2.0.4-dashboard.png) | ![Scanner with a real privacy-risk summary](docs/images/gui-2.0.4-scanner.png) |
+| **Privacy Cleaner** | **Batch Processing** |
+| ![Cleaner with an automatic cleaning plan](docs/images/gui-2.0.4-cleaner.png) | ![Batch processing setup and empty state](docs/images/gui-2.0.4-batch.png) |
+| **Reports** | **Settings** |
+| ![Reports with a real redacted JSON preview](docs/images/gui-2.0.4-reports.png) | ![Settings appearance and defaults](docs/images/gui-2.0.4-settings.png) |
 
 ### Scanner results at a glance
 

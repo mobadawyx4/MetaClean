@@ -77,6 +77,10 @@ class PathSelector(QFrame):
         self.mode = mode
         self.file_filter = file_filter
         self._paths: List[str] = []
+        # Optional `settings` object implementing last_directory() and
+        # set_last_directory(); when set, dialogs reopen where the user last
+        # browsed (L6).
+        self.settings = None
         self.setProperty("card", True)
         self.setProperty("tone", "alt")
 
@@ -159,6 +163,7 @@ class PathSelector(QFrame):
         if self.mode == "directory":
             selected = QFileDialog.getExistingDirectory(self, "Select directory", start)
             if selected:
+                self._remember_dir(selected)
                 self.set_paths([selected])
                 self.user_selected.emit(list(self._paths))
             return
@@ -168,6 +173,7 @@ class PathSelector(QFrame):
                 self._file_filter(),
             )
             if selected:
+                self._remember_dir(selected)
                 self.set_paths([selected])
                 self.user_selected.emit(list(self._paths))
             return
@@ -176,6 +182,7 @@ class PathSelector(QFrame):
                 self, "Select images", start, self._file_filter()
             )
             if selected:
+                self._remember_dir(selected[0])
                 self.set_paths(selected)
                 self.user_selected.emit(list(self._paths))
             return
@@ -183,6 +190,7 @@ class PathSelector(QFrame):
             self, "Select image", start, self._file_filter()
         )
         if selected:
+            self._remember_dir(selected)
             self.set_paths([selected])
             self.user_selected.emit(list(self._paths))
 
@@ -190,9 +198,24 @@ class PathSelector(QFrame):
         if self._paths:
             first = Path(self._paths[0])
             return str(first if first.is_dir() else first.parent)
-        if self.mode == "directory":
-            return str(Path.cwd())
-        return str(Path.cwd())
+        if self.settings is not None:
+            try:
+                remembered = self.settings.last_directory()
+            except Exception:
+                remembered = ""
+            if remembered:
+                return remembered
+        from metaclean_gui.util import default_dialog_directory
+
+        return default_dialog_directory()
+
+    def _remember_dir(self, selected: str) -> None:
+        if self.settings is None or not selected:
+            return
+        try:
+            self.settings.set_last_directory(selected)
+        except Exception:
+            pass
 
     def _file_filter(self) -> str:
         return self.file_filter or image_filter()

@@ -63,7 +63,7 @@ DARK = Theme(
     border_strong="#30353D",
     text="#F1F2F4",
     muted="#9BA0A8",
-    faint="#6F747C",
+    faint="#80858E",
     primary="#F1C15B",
     primary_text="#F1C15B",
     primary_hover="#FFD27A",
@@ -73,8 +73,8 @@ DARK = Theme(
     secondary_soft="#17271E",
     success="#84D6A4",
     success_soft="#14261B",
-    warning="#E9B85B",
-    warning_soft="#2A2315",
+    warning="#EC9555",
+    warning_soft="#321E11",
     danger="#E2777D",
     danger_soft="#2A171A",
     critical="#E58AA8",
@@ -98,18 +98,18 @@ LIGHT = Theme(
     border_strong="#CFC9BC",
     text="#17181B",
     muted="#646871",
-    faint="#8A8E96",
-    primary="#C58A1A",
-    primary_text="#8A5A00",
-    primary_hover="#D99A22",
-    primary_press="#A87312",
+    faint="#5F636B",
+    primary="#A87312",
+    primary_text="#7A4F00",
+    primary_hover="#C58A1A",
+    primary_press="#8A5A00",
     primary_soft="#FBEFD6",
     secondary="#2C7A54",
     secondary_soft="#E6F3EC",
     success="#1F7A4D",
     success_soft="#E6F3EC",
-    warning="#9A6412",
-    warning_soft="#FBF0DA",
+    warning="#8A430F",
+    warning_soft="#F7E9DE",
     danger="#B43A3F",
     danger_soft="#FBE8E9",
     critical="#A83A5A",
@@ -154,17 +154,17 @@ QFrame#pageHeader {
     background: $bg;
 }
 QLabel#brandName {
-    font-size: 15px;
+    font-size: 11pt;
     font-weight: 700;
     color: $text;
 }
 QLabel#brandTagline {
-    font-size: 8.5pt;
+    font-size: 9pt;
     color: $faint;
 }
 QLabel#eyebrow {
     color: $muted;
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-weight: 700;
     letter-spacing: 1.4px;
 }
@@ -199,12 +199,12 @@ QLabel#statValue {
     color: $text;
 }
 QLabel#statLabel {
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-weight: 600;
     color: $muted;
 }
 QLabel#statHint {
-    font-size: 8.5pt;
+    font-size: 9pt;
     color: $faint;
 }
 QLabel#bigScore {
@@ -228,7 +228,7 @@ QLabel#emptyText {
 QLabel#badge {
     border-radius: 9px;
     padding: 2px 9px;
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-weight: 700;
 }
 QLabel#badge[level="CRITICAL"] { background: $critical_soft; color: $critical; border: 1px solid $critical; }
@@ -247,7 +247,7 @@ QLabel#statusPill {
     border-radius: 10px;
     padding: 5px 11px;
     color: $muted;
-    font-size: 8.5pt;
+    font-size: 9pt;
 }
 QLabel#statusPill[level="ok"]  { background: $success_soft; color: $success; border-color: $success; }
 QLabel#statusPill[level="warn"]{ background: $warning_soft; color: $warning; border-color: $warning; }
@@ -288,11 +288,11 @@ QLabel#dropTitle {
 }
 QLabel#dropHint {
     color: $muted;
-    font-size: 8.5pt;
+    font-size: 9pt;
 }
 QLabel#dropCount {
     color: $faint;
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-weight: 600;
 }
 QFrame[categoryItem="true"] {
@@ -316,11 +316,11 @@ QLabel#categoryTitle {
 }
 QLabel#categoryDesc {
     color: $faint;
-    font-size: 8pt;
+    font-size: 9pt;
 }
 QLabel#categoryCount {
     color: $muted;
-    font-size: 8pt;
+    font-size: 9pt;
     font-weight: 600;
 }
 QFrame#flowStrip {
@@ -336,12 +336,26 @@ QFrame#flowDivider {
 }
 QLabel#stepIndex {
     color: $faint;
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-weight: 600;
 }
 QLabel#stepLabel {
+    color: $faint;
+    font-size: 10pt;
+}
+QWidget#flowStep[stepState="current"] QLabel#stepIndex {
+    color: $primary_text;
+    font-weight: 700;
+}
+QWidget#flowStep[stepState="current"] QLabel#stepLabel {
+    color: $text;
+    font-weight: 600;
+}
+QWidget#flowStep[stepState="done"] QLabel#stepIndex {
+    color: $success;
+}
+QWidget#flowStep[stepState="done"] QLabel#stepLabel {
     color: $muted;
-    font-size: 9.5pt;
 }
 QFrame#sidebarSeparator, QFrame#separator {
     background: $border;
@@ -426,6 +440,32 @@ QPushButton[variant="ghost"]:hover {
     background: $surface_hover;
     color: $text;
     border-color: $border;
+}
+/* Keyboard focus is visible for every interactive control.  The global
+   outline reset above is replaced with an accessible, theme-aware ring. */
+QPushButton:focus {
+    border: 2px solid $primary;
+    background: $surface_hover;
+}
+QPushButton[variant="primary"]:focus {
+    border: 2px solid $text;
+}
+QPushButton[variant="danger"]:focus {
+    border: 2px solid $danger;
+    background: $danger_soft;
+}
+QPushButton#navButton:focus, QPushButton#subNavButton:focus,
+QPushButton#navGroupButton:focus {
+    border: 1px solid $primary;
+    background: $primary_soft;
+    color: $text;
+}
+QCheckBox:focus, QRadioButton:focus {
+    background: $primary_soft;
+    border-radius: 6px;
+}
+QTableView:focus, QTableWidget:focus, QListWidget:focus {
+    border: 2px solid $primary;
 }
 QPushButton#headerAction {
     border-radius: 20px;
@@ -592,7 +632,7 @@ QHeaderView::section {
     border: 0;
     border-bottom: 1px solid $border;
     padding: 7px 8px;
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-weight: 700;
 }
 QTableCornerButton::section {
@@ -643,6 +683,11 @@ QProgressBar::chunk {
     background: $primary;
     border-radius: 4px;
 }
+QProgressBar[risk="CRITICAL"]::chunk { background: $critical; }
+QProgressBar[risk="HIGH"]::chunk     { background: $danger; }
+QProgressBar[risk="MEDIUM"]::chunk   { background: $warning; }
+QProgressBar[risk="LOW"]::chunk      { background: $success; }
+QProgressBar[risk="INFORMATIONAL"]::chunk { background: $info; }
 
 QSplitter::handle {
     background: transparent;
@@ -714,7 +759,7 @@ QLabel#successValue {
 }
 QLabel#summaryHint {
     color: $faint;
-    font-size: 8.5pt;
+    font-size: 9pt;
 }
 QLabel#riskScore {
     font-size: 30pt;
@@ -723,7 +768,7 @@ QLabel#riskScore {
 }
 QLabel#riskConcernTitle {
     color: $faint;
-    font-size: 8pt;
+    font-size: 9pt;
     font-weight: 700;
     letter-spacing: 0.8px;
 }
@@ -734,7 +779,7 @@ QLabel#riskConcern {
 QLabel#riskComponent {
     color: $faint;
     font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
-    font-size: 8.5pt;
+    font-size: 9pt;
 }
 QLabel#severityCounter {
     background: $surface_alt;
@@ -742,7 +787,7 @@ QLabel#severityCounter {
     border: 1px solid $border;
     border-radius: 9px;
     padding: 3px 10px;
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-weight: 700;
 }
 QLabel#severityCounter[level="CRITICAL"] { background: $critical_soft; color: $critical; border-color: $critical; }
@@ -768,16 +813,16 @@ QLabel#findingField {
 }
 QLabel#findingCategory {
     color: $faint;
-    font-size: 8.5pt;
+    font-size: 9pt;
 }
 QLabel#findingValue {
     color: $muted;
     font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
-    font-size: 8.5pt;
+    font-size: 9pt;
 }
 QLabel#findingDetailKey {
     color: $faint;
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-weight: 600;
 }
 QLabel#findingDetailValue {

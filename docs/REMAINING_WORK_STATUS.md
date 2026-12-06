@@ -272,6 +272,118 @@ available in the repository during this work.
 - **CI**: `.github/workflows/ci.yml` runs Linux and Windows non-GUI tests plus
   offscreen Linux GUI tests.
 
+## 2.0.4 — UI/UX refinement pass
+
+This pass implements the verified findings from the independent 2.0.3 UI/UX
+review without changing backend behaviour or security boundaries.
+
+- **Navigation**: sidebar labels now describe their actual destinations
+  (**Batch Processing** and **Reports**), active state is verified for every
+  entry, and the cleaning group uses the existing chevron icons instead of text
+  glyphs.
+- **Feedback**: a completed operation is reported once in the OperationBar; its
+  detailed context stays in the inline page banner. Toasts are reserved for a
+  warning raised while another operation still owns the progress area.
+- **Cleaner workflow**: selecting a source starts one analysis pass, builds the
+  deterministic cleaning plan, and displays it before execution. **Clean** is
+  disabled until a current plan exists; source, output, profile and category
+  changes invalidate it. Execution revalidates the plan against the current
+  source identity and never bypasses backend TOCTOU checks.
+- **Scanner modes**: short mode summaries replace the long inline paragraph;
+  complete descriptions are available in tooltips. The saved default mode is
+  restored, validated with a safe fallback, and persisted when changed.
+- **Image input**: one shared validation path supplies consistent, actionable
+  messages for missing paths, directories, unsupported formats, size limits and
+  unreadable files. Scanner duplicate validation was removed; backend checks
+  remain authoritative.
+- **Themes**: light-theme text, accent, muted and focus colours were adjusted to
+  meet WCAG AA contrast for normal text while preserving the warm identity. The
+  dark theme's muted (`faint`) token was raised to a readable contrast without
+  changing the rest of its palette.
+- **Dashboard and paths**: the duplicate session-summary card was removed in
+  favour of the four stat cards. Long paths elide in the middle with a tooltip
+  and copy action; file operations always receive the complete path.
+- **Batch cancellation**: final feedback distinguishes succeeded, failed,
+  skipped and not-started files from the backend counters and explains that
+  cancellation occurs between files.
+- **Batch verification honesty**: per-file rows now distinguish **Verified
+  clean**, **Needs review**, **Failed**, **Scanned** and **Skipped** directly
+  from the backend outcome. Failed and review-needed rows sort first, and the
+  final banner only claims success when every applicable cleaned output was
+  independently verified clean.
+- **Stale results (H7)**: changing a scan mode, profile or cleaning option keeps
+  the previous result visible but labels it **Results from previous settings**
+  with an explicit re-run action. A new operation or a different source clears
+  it. Stale report previews cannot be exported until regenerated.
+- **Clipboard transparency (H2)**: a pasted image shows a persistent notice and
+  a **Clipboard image — pixels only** source label, explaining that a pasted
+  copy cannot reveal the original file's hidden metadata and offering a
+  **Choose original file** action.
+- **Clipboard data safety (H3)**: clipboard imports are never suggested as
+  cleaning or report output locations; outputs default to Pictures, Downloads,
+  Documents or home. Cleanup only removes MetaClean's own `clipboard-*.png`
+  regular files, never outputs, unrelated files or symlinks.
+- **Contrast, focus and risk colour (H5/H6)**: light and dark muted text meet
+  AA contrast; buttons, navigation, checkboxes and tables show a theme-aware
+  keyboard focus ring; risk progress bars are coloured by severity.
+- **Accessibility**: the theme toggle has a meaningful accessible name, dynamic
+  tooltip and `Ctrl+Shift+T` shortcut. The workflow strip is labelled and
+  styled as informational, and it is hidden on Settings and About where it does
+  not apply.
+
+### Second audit pass (complete Claude findings)
+
+The follow-up audit re-checked every original finding against the code. These
+additional items were implemented in this pass:
+
+- **M1 scanner honesty**: a scan that rejects every file now shows an error
+  (not a green success) and reports scanned/rejected/unreadable counts. Mixed
+  results show a warning.
+- **M6 partial multi-select**: one invalid file no longer rejects the whole
+  selection; valid files are kept and rejected files are listed by name.
+- **M7 cooperative cancel**: multi-file scans and batches can be stopped from
+  the status-bar **Cancel** button, always between files, keeping completed
+  work. A single clean is described as non-cancellable because it is one atomic
+  write.
+- **M8 semantic colours**: warning moved to a distinct amber/orange hue so it
+  no longer reads as the gold brand colour; brand, info, success, warning,
+  error and risk colours are all distinct.
+- **M9 workflow states**: the three-step strip marks the current step and
+  completed steps rather than rendering every step identically.
+- **M10 accessibility**: badges expose their status text to assistive tech;
+  verification, report and batch controls gained accessible names.
+- **M14 findings list**: a bounded list with a **Show all findings** expander
+  replaces the fixed inner scrollbar.
+- **L1 status bar**: the last outcome (and its severity) stays visible after a
+  failure instead of flashing green “Ready”.
+- **L4 plain language**: “backend”, “fail closed” and allowlist jargon in
+  About/Settings was replaced with plain explanations.
+- **L5 report preview**: the HTML preview follows the active theme; the JSON
+  preview is monospace.
+- **L6 remembered folder**: file dialogs reopen in the last-used folder, stored
+  safely (folder only) and validated before use.
+- **L7 typography**: all text is at least 9pt, including security warnings.
+- **L8 distinct icons**: warning (triangle) and error (octagon) banners differ in
+  shape and accessible description, not just colour.
+- **L11 shortcut hints**: header actions and primary buttons advertise their
+  shortcuts in tooltips.
+- **L12 GPS**: a single clear default coordinate string replaces two bare
+  decimals; raw values stay in the details section.
+- **H8 responsiveness**: preview decoding is debounced during resizing and
+  reuses the cached thumbnail.
+- **M5 next actions**: the Cleaner offers **Verify output**, **Create report**,
+  **Clean another image** and **Open output folder**, carrying paths forward.
+- **Deferred**: `metadata_view.py` remains a single large module. It was not
+  split in this pass because the file owns intertwined signals, filtering and
+  selection state; a mechanical split would add regression risk without user
+  benefit. This is tracked as deliberate deferred work.
+- **Version**: application and GUI version bumped to `2.0.4`.
+- **Tests**: the full non-GUI and GUI suites pass on Linux after this pass.
+  Windows GUI was not executed locally.
+- **Screenshots**: genuine 2.0.4 captures were generated for Dashboard, Scanner,
+  Privacy Cleaner, Batch Processing, Reports and Settings, and the existing
+  Scanner/Reports captures were refreshed.
+
 ## 2.0.3 — GUI input consolidation and status clarity
 
 This pass consolidates image selection in the desktop application and separates

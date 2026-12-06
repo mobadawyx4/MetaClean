@@ -1,7 +1,7 @@
 # MetaClean Desktop GUI
 
 The MetaClean desktop application is an optional PySide6 front end for the
-existing MetaClean 2.0.0 backend. It performs the same scans, cleanups,
+existing MetaClean 2.0.4 backend. It performs the same scans, cleanups,
 independent verifications, batch runs and redacted report exports as the CLI,
 but presents them in a native window with a dark or light theme.
 
@@ -11,9 +11,13 @@ replaces, patches or bypasses backend logic; it calls the same modules that
 
 ## Screenshots
 
-| Scanner: compact results | Cleaner: verified result | Reports: original summary |
+| Scanner: compact results | Cleaner: cleaning plan | Reports: original summary |
 | --- | --- | --- |
-| ![Scanner](images/scanner-redesign-dark-compact.png) | ![Cleaner](images/qa-cleaner-verified.png) | ![Reports](images/reports-original-design-final.png) |
+| ![Scanner](images/scanner-redesign-dark-compact.png) | ![Cleaner](images/gui-2.0.4-cleaner.png) | ![Reports](images/reports-original-design-final.png) |
+
+Additional 2.0.4 page captures: [Dashboard](images/gui-2.0.4-dashboard.png),
+[Batch Processing](images/gui-2.0.4-batch.png) and
+[Settings](images/gui-2.0.4-settings.png).
 
 ---
 
@@ -162,7 +166,10 @@ Global keyboard shortcuts:
 - Choose, paste, drag-and-drop and manual paths all pass through one validation and scan workflow. Choose, paste and manual load auto-start the scan.
 - Invalid, unsupported or unreadable paths show an error banner and leave the previous valid selection untouched.
 - Clipboard imports accept actual image pixel data only; text/HTML/URLs are ignored. `QClipboard.image()`, `QClipboard.pixmap()` and `QMimeData.imageData()` are tried, so screenshots and copied browser images work even on Linux systems whose clipboard data has no filename. Pasted images are saved as application-controlled temporary PNG files with restrictive permissions; old files are cleaned up after 24 hours, and a file still in use is never removed.
-- Scan modes: `standard`, `deep`, `privacy`, `full`.
+- A pasted image is clearly labelled **Clipboard image — pixels only** and shows a persistent notice explaining that the pasted copy cannot reveal the original file's hidden metadata, with a **Choose original file** action. Cleaned copies and reports are never suggested inside the disposable clipboard cache; they default to Pictures, Downloads, Documents or the home folder. Temporary cleanup only removes MetaClean's own `clipboard-*.png` regular files and never user outputs, unrelated files or symlinks.
+- Scan modes: `standard`, `deep`, `privacy`, `full`. Changing the mode keeps the
+  previous result visible but labels it as coming from previous settings, with a
+  re-run action; selecting a different image clears it.
 - Results are ordered for reading: compact **Privacy Risk**, **Sensitive Data Analysis**, **Location & GPS** (only when GPS data exists), the metadata browser, then file overview, image preview and container analysis.
 - **Privacy Risk** shows the backend score and severity, a short explanation, top concerns, and a collapsible **How is this score calculated?** panel with the real formula, per-level contributions, caps and the heuristic disclaimer. It is never presented as a probability.
 - **Sensitive Data Analysis** shows summary counters, a raw-tag/assessed/sensitive count breakdown, and expandable finding rows. Each row shows severity, field, category and a value preview; expanded details include the full masked-aware value, why it matters, the recommended action and copy/view controls. Severity counters count only the sensitive findings displayed, not every assessed field.
@@ -198,6 +205,9 @@ Light theme: ![Scanner compact results, light theme](images/scanner-redesign-lig
 - Custom categories are selected with checkboxes and are passed to the backend
   unchanged.
 - Cleaning always writes a new file. The source is never overwritten.
+- Changing the output path, profile or custom categories keeps the previous
+  cleaning result visible but marks it as coming from previous settings; the
+  result is cleared when the source changes or a new clean starts.
 - After cleaning, the backend independently verifies the output. The result
   card separates the two facts: the header badge reports only whether the
   cleaning run completed (`CLEANING SUCCEEDED` / `CLEANING FAILED`, neutral or
@@ -217,6 +227,9 @@ Light theme: ![Scanner compact results, light theme](images/scanner-redesign-lig
   result or exit code.
 - Optional expectation: all categories or a named/custom profile.
 - Optional comparison against the original image.
+- Changing the target or original clears the result; changing the profile or scan
+  mode keeps the previous verification visible but marks it as coming from
+  previous settings until a new verification runs.
 - Shows the exact outcome badge, per-category checks, remaining sensitive
   metadata, residual non-structural tags, limitations and the comparison.
 
@@ -231,10 +244,18 @@ Light theme: ![Scanner compact results, light theme](images/scanner-redesign-lig
 - One corrupt file never aborts the batch.
 - Per-file results appear in a table while the batch runs; the window remains
   responsive.
+- Each row is classified from the backend outcome as **Verified clean**,
+  **Needs review**, **Failed**, **Scanned** or **Skipped**. Failed and
+  review-needed rows are listed first, and the final banner only claims success
+  when every applicable cleaned output was independently verified clean.
+- Changing an option keeps the previous summary visible but marks it as coming
+  from previous settings until the batch is re-run; changing the input or output
+  directory clears it.
 - **Cancel batch** requests cooperative cancellation at the next safe
   checkpoint, which is always between files. The current file is allowed to
   finish its atomic write; completed results are kept, and the remaining files
-  are reported as cancelled rather than failed.
+  are reported as cancelled rather than failed. The same stop can be triggered
+  from the status-bar **Cancel** button while a batch or multi-file scan runs.
 - **Resume completed files** uses a local, versioned, job-scoped queue keyed by
   path + size + modification time plus the operation, profile, categories, scan
   mode, output directory and relevant options. A scan-only run or a weaker clean
@@ -252,8 +273,10 @@ Light theme: ![Scanner compact results, light theme](images/scanner-redesign-lig
   support CSS grid or CSS custom properties; the exported file keeps the
   backend's original styling.
 - Export always calls the backend `export_report`/`export_batch_report`.
-- Any change to the source, cleaned image, format, redaction, scan mode or
-  profile invalidates the preview. A stale report cannot be exported.
+- Any change to the source or cleaned image clears the preview. A scan-mode or
+  profile change keeps the preview visible but marks it as coming from previous
+  settings. A stale or outdated report cannot be exported until it is
+  regenerated.
 - Unredacted export requires an explicit confirmation dialog.
 - Export writes atomically; an existing report is not truncated on failure.
 

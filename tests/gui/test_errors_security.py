@@ -26,7 +26,9 @@ def test_scanner_handles_invalid_image_without_crashing(
 
     assert len(page.results) == 1
     assert page.results[0].validation.is_valid is False
-    assert page.banner.title_label.text() == "Image validation failed"
+    # A single rejected file is reported as a scan failure, not a success.
+    assert page.banner.property("level") == "error"
+    assert "scanned" in page.banner.title_label.text().lower()
     assert window.controller.busy is False
 
 

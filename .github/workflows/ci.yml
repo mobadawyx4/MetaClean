@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,6 +13,7 @@ jobs:
   test:
     name: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -40,14 +42,43 @@ jobs:
 
       - name: Install ExifTool (Windows)
         if: runner.os == 'Windows'
-        run: choco install exiftool -y --no-progress
+        shell: pwsh
+        run: |
+          # Explicit download so the version is pinned and verifiable.
+          $ErrorActionPreference = 'Stop'
+          $version = '13.10'
+          $url = "https://exiftool.org/exiftool-$version.zip"
+          $tools = Join-Path $env:RUNNER_TEMP 'exiftool'
+          New-Item -ItemType Directory -Force -Path $tools | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile "$tools\exiftool.zip" -UseBasicParsing
+          Expand-Archive -Path "$tools\exiftool.zip" -DestinationPath $tools -Force
+          $exe = Get-ChildItem -Path $tools -Filter 'exiftool*.exe' -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'exiftool executable not found after extraction' }
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
+          Write-Host "ExifTool directory added to PATH: $($exe.DirectoryName)"
+
+      - name: Verify ExifTool
+        shell: bash
+        run: |
+          exiftool -ver
+          exiftool -ver || { echo "ExifTool is not usable"; exit 1; }
 
       - name: Run non-GUI test suite
-        run: python -m pytest tests --ignore=tests/gui -q
+        shell: bash
+        run: python -m pytest tests --ignore=tests/gui -q -rs --junitxml=report-nongui-${{ matrix.os }}-${{ matrix.python-version }}.xml
 
-  gui:
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-nongui-${{ matrix.os }}-${{ matrix.python-version }}
+          path: report-nongui-*.xml
+          if-no-files-found: warn
+
+  gui-linux:
     name: GUI tests (Linux, offscreen)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -62,7 +93,85 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-gui.txt
 
+      - name: Install ExifTool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libimage-exiftool-perl
+          exiftool -ver
+
       - name: Run GUI test suite offscreen
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/gui -q
+        run: python -m pytest tests/gui -q -rs --junitxml=report-gui-linux.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-gui-linux
+          path: report-gui-linux.xml
+          if-no-files-found: warn
+
+  gui-windows:
+    name: GUI tests (Windows, Python 3.12)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-gui.txt
+
+      - name: Install ExifTool (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '13.10'
+          $url = "https://exiftool.org/exiftool-$version.zip"
+          $tools = Join-Path $env:RUNNER_TEMP 'exiftool'
+          New-Item -ItemType Directory -Force -Path $tools | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile "$tools\exiftool.zip" -UseBasicParsing
+          Expand-Archive -Path "$tools\exiftool.zip" -DestinationPath $tools -Force
+          $exe = Get-ChildItem -Path $tools -Filter 'exiftool*.exe' -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'exiftool executable not found after extraction' }
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
+          Write-Host "ExifTool directory added to PATH: $($exe.DirectoryName)"
+
+      - name: Verify ExifTool
+        shell: pwsh
+        run: |
+          $ver = (& exiftool -ver) 2>$null
+          if (-not $ver) { throw 'ExifTool did not report a version' }
+          Write-Host "ExifTool version: $ver"
+
+      - name: Verify Qt can start on Windows
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -c "import PySide6; from PySide6.QtWidgets import QApplication; app=QApplication([]); print('Qt', PySide6.__version__, 'ok')"
+          python -c "from metaclean_gui.main_window import MainWindow; print('MainWindow import ok')"
+
+      - name: Run GUI test suite (Windows, offscreen)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest tests/gui -q -rs --junitxml=report-gui-windows.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-gui-windows
+          path: report-gui-windows.xml
+          if-no-files-found: warn

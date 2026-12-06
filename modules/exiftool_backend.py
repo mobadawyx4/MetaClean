@@ -15,6 +15,7 @@ Security properties:
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -22,6 +23,19 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 import config
+
+
+def _creation_flags() -> int:
+    """Return Windows-only subprocess creation flags.
+
+    The desktop GUI is launched from ``python.exe`` (a console program), so an
+    ExifTool child process would otherwise flash a console window on every scan.
+    ``CREATE_NO_WINDOW`` suppresses that; it is 0 on non-Windows platforms and
+    has no effect on argument handling or security.
+    """
+    if getattr(os, "name", "") == "nt":
+        return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return 0
 
 
 @dataclass
@@ -110,6 +124,7 @@ class ExifToolBackend:
                 errors="replace",
                 timeout=timeout or self.timeout,
                 check=False,
+                creationflags=_creation_flags(),
             )
         except subprocess.TimeoutExpired:
             return ExifToolResult(

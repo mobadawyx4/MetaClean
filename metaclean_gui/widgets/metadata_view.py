@@ -543,6 +543,18 @@ class SensitiveFindingsCard(Card):
         self.findings_scroll.setVisible(False)
         self.body.addWidget(self.findings_scroll)
 
+        # M14: the list is collapsed inside a bounded inner scroll by default;
+        # "Show all" expands it inline so the user is never fighting two
+        # scrollbars.  The alternative is a single page scroll.
+        self.show_all_button = themed_button(
+            "Show all findings", "chevron-down", role="text", size=14, variant="ghost"
+        )
+        self.show_all_button.setAccessibleName("Show all sensitive findings")
+        self.show_all_button.setVisible(False)
+        self.show_all_button.clicked.connect(self._toggle_show_all)
+        self._show_all = False
+        self.body.addWidget(self.show_all_button, 0, Qt.AlignmentFlag.AlignLeft)
+
         self.note = label(
             "Risk classification is a documented heuristic indicator. It helps prioritize review; it is not a probability or a scientifically validated security measurement.",
             "faint",
@@ -565,6 +577,9 @@ class SensitiveFindingsCard(Card):
                 widget.deleteLater()
         self.finding_rows.clear()
         self._selected_index = -1
+        self._show_all = False
+        if hasattr(self, "show_all_button"):
+            self.show_all_button.setVisible(False)
 
     def _select_row(self, index: int) -> None:
         self._selected_index = index
@@ -647,11 +662,34 @@ class SensitiveFindingsCard(Card):
             self.finding_rows.append(row)
         self.findings_layout.addStretch(1)
         self.findings_scroll.setVisible(True)
-        self.findings_scroll.setMinimumHeight(
-            min(420, max(120, len(self._rows) * 66))
-        )
+        self._apply_findings_height()
         self.copy_button.setEnabled(True)
         self._select_row(0)
+
+    def _apply_findings_height(self) -> None:
+        """Bounded scroll when collapsed, full inline height when expanded."""
+        content_height = max(120, len(self._rows) * 66)
+        if self._show_all:
+            self.findings_scroll.setMinimumHeight(content_height)
+            self.findings_scroll.setMaximumHeight(content_height + 8)
+            self.findings_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            )
+        else:
+            self.findings_scroll.setMinimumHeight(min(420, content_height))
+            self.findings_scroll.setMaximumHeight(420)
+            self.findings_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            )
+        # Only offer the expander when the list actually overflows the bound.
+        self.show_all_button.setVisible(len(self._rows) * 66 > 420)
+        self.show_all_button.setText(
+            "Show fewer findings" if self._show_all else "Show all findings"
+        )
+
+    def _toggle_show_all(self) -> None:
+        self._show_all = not self._show_all
+        self._apply_findings_height()
 
     def set_navigate_cleaner(self, callback) -> None:
         self._navigate_cleaner = callback
@@ -977,9 +1015,15 @@ class GPSCard(Card):
             self.warning.setVisible(True)
             self.count_badge.set_badge("GPS detected", "CRITICAL")
             self.count_badge.setVisible(True)
-            self._set_compact_row(0, "Latitude", f"{gps.latitude:.6f}")
-            self._set_compact_row(1, "Longitude", f"{gps.longitude:.6f}")
-            compact_row = 2
+            # L12: one unambiguous default. Decimal degrees with hemisphere
+            # (e.g. "37.775  N, 122.416  W"); raw DMS values live in details.
+            default_coords = gps.formatted or (
+                f"{abs(gps.latitude):.6f}° {'N' if gps.latitude >= 0 else 'S'}, "
+                f"{abs(gps.longitude):.6f}° {'E' if gps.longitude >= 0 else 'W'}"
+            )
+            self._clear_compact()
+            self._set_compact_row(0, "Coordinates", default_coords)
+            compact_row = 1
             if gps.altitude or getattr(gps, "altitude_raw", ""):
                 self._set_compact_row(
                     compact_row, "Altitude", str(gps.altitude or gps.altitude_raw)

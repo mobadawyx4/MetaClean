@@ -71,7 +71,7 @@ def test_partially_cleaned_headline_names_the_state() -> None:
     )
 
 
-def test_verification_results_are_invalidated_when_options_change(
+def test_verification_keeps_result_but_marks_stale_when_options_change(
     window, qapp, clean_jpeg: Path
 ) -> None:
     page = _verify(window, qapp, clean_jpeg, profile="maximum")
@@ -80,6 +80,9 @@ def test_verification_results_are_invalidated_when_options_change(
     page.mode_combo.setCurrentIndex(1)
     process_events(qapp)
 
-    assert page._has_result is False
-    assert page.stack.currentIndex() == 0
-    assert page.banner.title_label.text() == "Previous verification cleared"
+    # H7: option changes keep the previous verification but mark it stale.
+    assert page._has_result is True
+    assert page._result_stale is True
+    assert page.stack.currentIndex() == 1
+    assert page.banner.title_label.text() == "Results from previous settings"
+    assert page.banner.action_button.isVisible() is True

@@ -49,36 +49,41 @@ from metaclean_gui.widgets.file_selector import PathSelector
 from metaclean_gui.workers import OperationController, TaskRunner
 
 # Qt's rich-text engine does not support CSS custom properties or CSS grid, so
-# the exported report's own stylesheet renders as unstyled text (and can be
-# unreadable in the light theme).  This display-only stylesheet is appended for
-# the preview so the document stays legible; the exported file is untouched.
-_PREVIEW_CSS = """
-body { background:#ffffff; color:#1c2733; font-size:13px; }
-header { padding:4px 0 10px; border-bottom:1px solid #dde5ee; }
-header h1 { color:#12304d; font-size:22px; }
-header p { color:#5a6b7b; }
-h1, h2, h3 { color:#12304d; }
-.card { background:#ffffff; border:1px solid #dde5ee; padding:10px 12px; margin:8px 0; }
-.stat { background:#f6f8fb; border:1px solid #dde5ee; padding:7px 9px; margin:4px 0; }
-.stat .n { color:#12304d; font-size:17px; font-weight:700; }
-.stat .l { color:#5a6b7b; font-size:10px; }
-table { border-collapse:collapse; }
-th { background:#eef3f9; color:#3c4c5c; padding:5px; }
-td { border-bottom:1px solid #dde5ee; color:#1c2733; padding:5px; }
-.badge { color:#ffffff; font-weight:700; padding:2px 6px; }
-.b-crit { background:#8e1b2c; }
-.b-high { background:#b3261e; }
-.b-med { background:#a06400; }
-.b-low { background:#1e6b3a; }
-.b-clean { background:#1e6b3a; }
-.b-info { background:#3a5f8a; }
-.b-warn { background:#a06400; }
-.b-fail { background:#b3261e; }
-.muted { color:#5a6b7b; }
-.small { font-size:11px; }
-.note { background:#fff8e6; border-left:3px solid #a06400; padding:8px 10px; }
-code { font-family:monospace; font-size:11px; color:#33475b; }
-footer { color:#5a6b7b; padding:10px 0; }
+# the exported report's own stylesheet renders as unstyled text.  This
+# display-only stylesheet is built from the active theme tokens so the preview is
+# legible in both light and dark themes; the exported file is untouched.
+def preview_css(theme=None) -> str:
+    if theme is None:
+        from metaclean_gui import theme as theme_mod
+
+        theme = theme_mod.current_theme()
+    return f"""
+body {{ background:{theme.surface}; color:{theme.text}; font-size:13px; }}
+header {{ padding:4px 0 10px; border-bottom:1px solid {theme.border}; }}
+header h1 {{ color:{theme.text}; font-size:22px; }}
+header p {{ color:{theme.muted}; }}
+h1, h2, h3 {{ color:{theme.text}; }}
+.card {{ background:{theme.surface}; border:1px solid {theme.border}; padding:10px 12px; margin:8px 0; }}
+.stat {{ background:{theme.surface_alt}; border:1px solid {theme.border}; padding:7px 9px; margin:4px 0; }}
+.stat .n {{ color:{theme.text}; font-size:17px; font-weight:700; }}
+.stat .l {{ color:{theme.muted}; font-size:10px; }}
+table {{ border-collapse:collapse; }}
+th {{ background:{theme.surface_alt}; color:{theme.text}; padding:5px; }}
+td {{ border-bottom:1px solid {theme.border}; color:{theme.text}; padding:5px; }}
+.badge {{ color:{theme.bg}; font-weight:700; padding:2px 6px; }}
+.b-crit {{ background:{theme.critical}; }}
+.b-high {{ background:{theme.danger}; }}
+.b-med {{ background:{theme.warning}; }}
+.b-low {{ background:{theme.success}; }}
+.b-clean {{ background:{theme.success}; }}
+.b-info {{ background:{theme.info}; }}
+.b-warn {{ background:{theme.warning}; }}
+.b-fail {{ background:{theme.danger}; }}
+.muted {{ color:{theme.muted}; }}
+.small {{ font-size:11px; }}
+.note {{ background:{theme.warning_soft}; border-left:3px solid {theme.warning}; padding:8px 10px; }}
+code {{ font-family:monospace; font-size:11px; color:{theme.text}; }}
+footer {{ color:{theme.muted}; padding:10px 0; }}
 """
 
 
@@ -106,6 +111,7 @@ class ReportsPage(BasePage):
         self._bundle = None
         self._bundle_options: Optional[tuple] = None
         self._output_manual = False
+        self._results_stale = False
 
         self.toolbar = self._build_toolbar()
         self.add(self.toolbar)
@@ -146,12 +152,16 @@ class ReportsPage(BasePage):
         self.html_preview.setOpenExternalLinks(False)
         self.html_preview.setOpenLinks(False)
         self.html_preview.setMinimumHeight(360)
-        self.html_preview.setStyleSheet(
-            "QTextBrowser { background: #ffffff; border: 1px solid #dde5ee; }"
-        )
+        self.html_preview.setAccessibleName("HTML report preview")
         self.json_preview = QPlainTextEdit()
         self.json_preview.setReadOnly(True)
         self.json_preview.setMinimumHeight(360)
+        self.json_preview.setAccessibleName("JSON report preview")
+        # L5: the JSON preview is always monospace and follows the theme.
+        self.json_preview.setStyleSheet(
+            "QPlainTextEdit { font-family: 'JetBrains Mono', 'Fira Code', "
+            "'DejaVu Sans Mono', 'Consolas', monospace; font-size: 9.5pt; }"
+        )
         self.preview_stack.addWidget(self.html_preview)
         self.preview_stack.addWidget(self.json_preview)
         self.preview_card.add(self.preview_stack, 1)
@@ -193,6 +203,12 @@ class ReportsPage(BasePage):
         self.mode_combo.currentIndexChanged.connect(self._on_options_changed)
         self.profile_combo.currentIndexChanged.connect(self._on_options_changed)
         self._set_busy(False)
+        self._wire_dialog_dirs()
+
+    def refresh_theme(self) -> None:
+        """Re-render the HTML preview with the active theme's colours (L5)."""
+        if self._bundle is not None:
+            self._render_preview(self._bundle)
 
     # ------------------------------------------------------------------
     def _build_toolbar(self) -> Card:
@@ -232,10 +248,12 @@ class ReportsPage(BasePage):
         self.format_combo.addItem("HTML", "html")
         self.format_combo.addItem("JSON", "json")
         self.format_combo.addItem("CSV", "csv")
+        self.format_combo.setAccessibleName("Report format")
         self.format_combo.currentIndexChanged.connect(self._on_format_changed)
         options.addWidget(self.format_combo)
         self.redact_check = QCheckBox("Redact sensitive values and paths")
         self.redact_check.setChecked(True)
+        self.redact_check.setAccessibleName("Redact sensitive values and paths")
         self.redact_check.toggled.connect(self._on_redact_changed)
         options.addWidget(self.redact_check)
         options.addStretch(1)
@@ -286,7 +304,9 @@ class ReportsPage(BasePage):
         self._invalidate("The verification target changed. Generate a new report preview.")
 
     def _on_options_changed(self) -> None:
-        self._invalidate("Scan mode or verification profile changed. Generate a new report preview.")
+        self._mark_stale(
+            "Scan mode or verification profile changed. This preview came from the previous options."
+        )
 
     def _on_format_changed(self) -> None:
         if not self._output_manual:
@@ -340,12 +360,12 @@ class ReportsPage(BasePage):
         fmt = self.format_combo.currentData() or "html"
         if not source:
             return
-        src = Path(source)
-        base = self.settings.default_output_dir()
-        parent = Path(base) if base else src.parent
-        self.output_selector.set_path(str(parent / f"{src.stem}_report.{fmt}"))
+        self.output_selector.set_path(
+            self.settings.suggested_report_path(source, str(fmt))
+        )
 
     def _invalidate(self, reason: str = "") -> None:
+        self._results_stale = False
         had_preview = self._bundle is not None
         self._bundle = None
         self._bundle_options = None
@@ -356,6 +376,20 @@ class ReportsPage(BasePage):
         self._update_empty_state()
         if reason and had_preview:
             self.banner.show_message("info", "Report preview cleared", reason)
+
+    def _mark_stale(self, reason: str) -> None:
+        """Keep the generated preview visible but mark it as outdated."""
+        if self._bundle is None:
+            return
+        self._results_stale = True
+        self.banner.show_message(
+            "warning",
+            "Results from previous settings",
+            reason + " Generate a new preview before exporting.",
+            action_text="Generate preview",
+            action=self.start_preview,
+        )
+        self._update_buttons()
 
     def _update_empty_state(self) -> None:
         if self._bundle is not None:
@@ -452,15 +486,21 @@ class ReportsPage(BasePage):
         self.preview_button.setEnabled(source_ok and not self._busy)
         self.export_button.setEnabled(
             self._bundle_is_current()
+            and not self._results_stale
             and bool(self.output_selector.path())
             and not self._busy
         )
         self.open_button.setEnabled(self._last_export is not None and self._last_export.exists())
-        self.export_status.setText(
-            "Preview is ready. Exporting uses the current redaction setting."
-            if self._bundle_is_current()
-            else "Generate a preview before exporting."
-        )
+        if self._results_stale:
+            self.export_status.setText(
+                "These results came from previous settings. Generate a new preview before exporting."
+            )
+        else:
+            self.export_status.setText(
+                "Preview is ready. Exporting uses the current redaction setting."
+                if self._bundle_is_current()
+                else "Generate a preview before exporting."
+            )
 
     # ------------------------------------------------------------------
     def choose_file(self) -> None:
@@ -469,6 +509,12 @@ class ReportsPage(BasePage):
 
     def load_file(self, path: str) -> None:
         self.image_selector.set_path(path)
+
+    def load_cleaned(self, original: str, cleaned: str) -> None:
+        """Preload a source plus its cleaned output for a verification report."""
+        self.image_selector.set_path(original)
+        self.cleaned_check.setChecked(True)
+        self.cleaned_selector.set_path(cleaned)
 
     def start_preview(self) -> None:
         if self._busy:
@@ -489,6 +535,7 @@ class ReportsPage(BasePage):
         if not self.controller.begin("Preparing report preview…"):
             return
         self.banner.setVisible(False)
+        self._results_stale = False
         self._set_busy(True)
         self.banner.show_message(
             "info",
@@ -521,6 +568,7 @@ class ReportsPage(BasePage):
         self._set_busy(False)
         self._bundle = bundle
         self._bundle_options = self._current_options()
+        self._results_stale = False
         self.empty_state.setVisible(False)
         self._render_preview(bundle)
         self._render_summary(bundle)
@@ -567,6 +615,7 @@ class ReportsPage(BasePage):
             return
         self._bundle = bundle
         self._bundle_options = self._current_options()
+        self._results_stale = False
         self._render_preview(bundle)
         self._render_summary(bundle)
         self._update_buttons()
@@ -583,12 +632,11 @@ class ReportsPage(BasePage):
             )
         else:
             html = bundle.preview_html or ""
+            css = preview_css()
             if "</head>" in html:
-                html = html.replace(
-                    "</head>", f"<style>{_PREVIEW_CSS}</style></head>", 1
-                )
+                html = html.replace("</head>", f"<style>{css}</style></head>", 1)
             else:
-                html = f"<style>{_PREVIEW_CSS}</style>{html}"
+                html = f"<style>{css}</style>{html}"
             self.html_preview.setHtml(html)
             self.html_preview.verticalScrollBar().setValue(0)
             self.preview_stack.setCurrentWidget(self.html_preview)
@@ -638,12 +686,13 @@ class ReportsPage(BasePage):
     def start_export(self) -> None:
         if self._busy or self._bundle is None:
             return
-        if not self._bundle_is_current():
-            self._invalidate("The report options changed. Generate a new preview before exporting.")
+        if not self._bundle_is_current() or self._results_stale:
             self.banner.show_message(
                 "warning",
                 "Preview is out of date",
-                "Generate a new preview before exporting.",
+                "These results came from previous settings. Generate a new preview before exporting.",
+                action_text="Generate preview",
+                action=self.start_preview,
             )
             return
         output_path = self.output_selector.path()

@@ -6,9 +6,10 @@ through Qt signals; no widget is touched from a worker thread.
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
 
 from metaclean_gui.util import safe_error_text
 
@@ -42,6 +43,10 @@ class TaskRunner(QObject):
 
     The page that creates a runner keeps it alive for the duration of the
     operation.  ``finished``/``failed`` are emitted on the GUI thread.
+
+    Cancellation is *cooperative*: ``request_cancel()`` sets a flag the work
+    function can poll.  The backend never has an atomic write interrupted
+    mid-way; a checked operation stops at its next safe checkpoint.
     """
 
     finished = Signal(object)
@@ -57,6 +62,8 @@ class TaskRunner(QObject):
         self._worker: _CallableWorker | None = None
         self._running = False
         self._finished = False
+        self._cancel_requested = False
+        self._cancel_event = threading.Event()
 
     @property
     def is_running(self) -> bool:
@@ -66,6 +73,31 @@ class TaskRunner(QObject):
     def has_live_thread(self) -> bool:
         thread = self._thread
         return thread is not None and thread.isRunning()
+
+    @property
+    def cancel_requested(self) -> bool:
+        return self._cancel_requested
+
+    def request_cancel(self) -> bool:
+        """Ask the running work function to stop at its next safe checkpoint.
+
+        Returns ``True`` if a cancellation was newly requested.  Work functions
+        receive the event via ``cancellable`` closures (see pages that pass
+        ``runner.cancel_event``).
+        """
+        if not self._running or self._cancel_requested:
+            return False
+        self._cancel_requested = True
+        self._cancel_event.set()
+        return True
+
+    @property
+    def cancel_event(self) -> threading.Event:
+        return self._cancel_event
+
+    def share_cancel_event(self, event: threading.Event) -> None:
+        """Use an external cancel event (e.g. a batch processor's own event)."""
+        self._cancel_event = event
 
     def start(self) -> bool:
         if self._running:
@@ -81,8 +113,16 @@ class TaskRunner(QObject):
         self._worker.file_progress.connect(self.file_progress)
         self._worker.finished.connect(self._on_finished)
         self._worker.failed.connect(self._on_failed)
-        self._worker.finished.connect(self._thread.quit)
-        self._worker.failed.connect(self._thread.quit)
+        # ``QThread.quit`` is thread-safe.  A direct connection guarantees the
+        # thread stops even when the GUI thread is blocked in ``wait()`` during
+        # shutdown; a queued connection would deadlock until the event loop
+        # resumes and leave a modal "worker still finishing" dialog behind.
+        self._worker.finished.connect(
+            self._thread.quit, Qt.ConnectionType.DirectConnection
+        )
+        self._worker.failed.connect(
+            self._thread.quit, Qt.ConnectionType.DirectConnection
+        )
         self._thread.finished.connect(self._cleanup)
 
         self.running_changed.emit(True)
@@ -142,10 +182,20 @@ class OperationController(QObject):
         super().__init__(parent)
         self._busy = False
         self._label = ""
+        self._last_message = ""
+        self._last_level = "info"
 
     @property
     def busy(self) -> bool:
         return self._busy
+
+    @property
+    def last_message(self) -> str:
+        return self._last_message
+
+    @property
+    def last_level(self) -> str:
+        return self._last_level
 
     def begin(self, label: str) -> bool:
         if self._busy:
@@ -170,6 +220,12 @@ class OperationController(QObject):
         self._busy = False
         self._label = ""
         self.busy_changed.emit(False)
+        # L1: never flash a green "Ready" after a failure.  Keep the last
+        # meaningful outcome visible until the next operation starts.
         if message:
+            self._last_message = message
+            self._last_level = level
+            self.status_changed.emit(message)
             self.message.emit(message, level)
-        self.status_changed.emit("Ready")
+        else:
+            self.status_changed.emit("Ready")

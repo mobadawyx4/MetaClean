@@ -71,12 +71,20 @@ def scan_many(
     paths: List[str],
     mode: str = "standard",
     progress: ProgressFn | None = None,
+    cancel_event=None,
 ) -> List[ScanResult]:
+    """Scan each path in turn.  Cancellation stops *between* files only.
+
+    Any file already scanned keeps its result, so a cancel never discards
+    completed read-only work.
+    """
     progress = progress or _noop_progress
     scanner = MetadataScanner()
     results: List[ScanResult] = []
     total = max(1, len(paths))
     for index, path in enumerate(paths, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            break
         progress(index, total, f"Scanning {basename(path)}")
         results.append(scanner.scan(path, mode=mode))
     return results
@@ -151,14 +159,39 @@ def verify_image(
 # ----------------------------------------------------------------------
 # Batch
 # ----------------------------------------------------------------------
-def _batch_status(item: BatchFileResult) -> str:
+def batch_file_status(item: BatchFileResult) -> str:
+    """Presentation status that never overstates verification.
+
+    Execution success and verification success are deliberately separate:
+    only the backend outcome ``VERIFIED CLEAN`` may produce that label.
+    """
     if item.skipped:
         return "Skipped"
-    if item.error_message:
+    outcome = (item.verification_outcome or "").upper()
+    if outcome == "SCAN ONLY":
+        return "Scanned"
+    if item.error_message and not item.success:
         return "Failed"
+    if item.success and outcome == "VERIFIED CLEAN":
+        return "Verified clean"
+    if outcome in ("PARTIALLY CLEANED", "SENSITIVE DATA REMAINS"):
+        return "Needs review"
+    if outcome == "VERIFICATION FAILED":
+        return "Needs review" if item.removal_status == "COMPLETED" else "Failed"
     if item.success:
+        state = (item.verification_state or "").upper()
+        if state in ("RESIDUAL_RISK", "UNVERIFIED") or outcome == "UNVERIFIED":
+            return "Needs review"
         return "Processed"
     return "Incomplete"
+
+
+def _batch_status(item: BatchFileResult) -> str:
+    return batch_file_status(item)
+
+
+def batch_needs_review_count(summary: BatchSummary) -> int:
+    return sum(1 for item in summary.file_results if batch_file_status(item) == "Needs review")
 
 
 def batch_progress_payload(item: BatchFileResult, current: int, total: int) -> Dict[str, Any]:
@@ -168,13 +201,15 @@ def batch_progress_payload(item: BatchFileResult, current: int, total: int) -> D
         "total": total,
         "file": basename(item.input_path),
         "output": basename(item.output_path) if item.output_path else "—",
-        "status": _batch_status(item),
+        "status": batch_file_status(item),
         "success": bool(item.success),
         "skipped": bool(item.skipped),
         "duplicate": bool(item.duplicate_of),
         "risk": item.privacy_risk,
         "score": item.risk_score,
         "outcome": item.verification_outcome,
+        "verification_state": item.verification_state,
+        "removal_status": item.removal_status,
         "format": item.format_name,
         "original_size": item.original_size,
         "cleaned_size": item.cleaned_size,

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -23,7 +22,15 @@ from metaclean_gui import services
 from metaclean_gui.labels import SCAN_MODE_LABELS, human_bytes
 from metaclean_gui.pages.base import BasePage
 from metaclean_gui.session import SessionStore
-from metaclean_gui.util import clear_layout, label, scrub_paths, themed_button
+from metaclean_gui.util import (
+    clear_layout,
+    is_clipboard_temp_path,
+    label,
+    scaled_preview_pixmap,
+    scrub_paths,
+    themed_button,
+    themed_icon_label,
+)
 from metaclean_gui.widgets.cards import (
     Badge,
     Banner,
@@ -59,6 +66,11 @@ class ScannerPage(BasePage):
         self._busy = False
         self._preview_path: str | None = None
         self._auto_scan_user_selection = True
+        self._results_stale = False
+        self._aggregate_banner = False
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._refresh_preview_after_resize)
         self.setAcceptDrops(True)
 
         self.toolbar = self._build_toolbar()
@@ -66,6 +78,9 @@ class ScannerPage(BasePage):
 
         self.banner = Banner()
         self.add(self.banner)
+
+        self.clipboard_notice = self._build_clipboard_notice()
+        self.add(self.clipboard_notice)
 
         self.stack = QStackedWidget()
         self.empty_state = EmptyState(
@@ -83,6 +98,7 @@ class ScannerPage(BasePage):
         self.add(self.stack, 1)
 
         self._set_busy(False)
+        self._wire_dialog_dirs()
 
     # ------------------------------------------------------------------
     def _build_toolbar(self) -> Card:
@@ -94,7 +110,20 @@ class ScannerPage(BasePage):
         self.mode_combo = QComboBox()
         for key in config.SCAN_MODES:
             self.mode_combo.addItem(SCAN_MODE_LABELS.get(key, key.title()), key)
-        self.mode_combo.setCurrentIndex(0)
+            self.mode_combo.setItemData(
+                self.mode_combo.count() - 1,
+                config.SCAN_MODE_DESCRIPTIONS.get(key, ""),
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        default_mode = (
+            self.settings.default_scan_mode() if self.settings is not None else "standard"
+        )
+        default_index = self.mode_combo.findData(default_mode)
+        self.mode_combo.setCurrentIndex(default_index if default_index >= 0 else 0)
+        self.mode_combo.setAccessibleName("Scan mode")
+        self.mode_combo.setToolTip(
+            "Choose how deeply ExifTool reads the image. Hover a mode for details."
+        )
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         top.addWidget(label("Scan mode", "muted"))
         top.addWidget(self.mode_combo)
@@ -145,6 +174,67 @@ class ScannerPage(BasePage):
         self._update_mode_hint()
         return card
 
+    def _build_clipboard_notice(self) -> Card:
+        notice = Card(tone="alt")
+        notice.setVisible(False)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        icon = themed_icon_label("alert", 20, "warning")
+        icon.setFixedSize(22, 22)
+        row.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(3)
+        self._clipboard_notice_title = label(
+            "Clipboard image — the original file's metadata cannot be checked", "sectionTitle"
+        )
+        self._clipboard_notice_text = label(
+            "A pasted image usually contains only the visible pixels. It cannot show "
+            "whether the original file still has GPS, camera, author or other hidden "
+            "metadata. Choose the original image file for a complete privacy scan.",
+            "muted",
+            wrap=True,
+        )
+        self._clipboard_notice_button = themed_button(
+            "Choose original file",
+            "folder",
+            role="muted",
+            size=15,
+            variant="secondary",
+            tooltip="Scan the original image file stored on this device",
+        )
+        self._clipboard_notice_button.clicked.connect(
+            lambda: self.choose_file(auto_scan=True)
+        )
+        column.addWidget(self._clipboard_notice_title)
+        column.addWidget(self._clipboard_notice_text)
+        row.addLayout(column, 1)
+        row.addWidget(self._clipboard_notice_button, 0, Qt.AlignmentFlag.AlignTop)
+        notice.add_layout(row)
+        return notice
+
+    def _update_clipboard_notice(self, paths: List[str]) -> None:
+        clipboard_count = sum(1 for path in paths if is_clipboard_temp_path(path))
+        if clipboard_count:
+            self._clipboard_notice_title.setText(
+                "Clipboard image — the original file's metadata cannot be checked"
+            )
+            self._clipboard_notice_text.setText(
+                "A pasted image usually contains only the visible pixels. It cannot show "
+                "whether the original file still has GPS, camera, author or other hidden "
+                "metadata. Choose the original image file for a complete privacy scan."
+                if clipboard_count == 1
+                else "One or more selected images came from the clipboard. A pasted copy "
+                "contains only pixels, so its scan cannot tell you whether the original "
+                "file still has hidden metadata. Choose the original files for a complete scan."
+            )
+            self.clipboard_notice.setVisible(True)
+        else:
+            self.clipboard_notice.setVisible(False)
+
+    def _is_clipboard_result(self, result) -> bool:
+        return is_clipboard_temp_path(getattr(result, "file_path", None))
+
     def _build_results(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
@@ -162,10 +252,11 @@ class ScannerPage(BasePage):
         self.file_card = KeyValueGrid("FILE OVERVIEW")
         for key in (
             "Filename",
+            "Source",
             "Format",
             "Dimensions",
             "File size",
-            "Backend",
+            "Metadata engine",
             "Scan mode",
             "Embedded tags (raw)",
         ):
@@ -200,15 +291,25 @@ class ScannerPage(BasePage):
     # ------------------------------------------------------------------
     def _update_mode_hint(self) -> None:
         mode = self.mode_combo.currentData() or "standard"
-        self.mode_hint.setText(config.SCAN_MODE_DESCRIPTIONS.get(mode, ""))
+        summary = config.SCAN_MODE_SUMMARIES.get(mode, "")
+        self.mode_hint.setText(summary)
+        detailed = config.SCAN_MODE_DESCRIPTIONS.get(mode, "")
+        self.mode_hint.setToolTip(detailed)
+        self.mode_combo.setToolTip(detailed)
 
     def _on_mode_changed(self) -> None:
         self._update_mode_hint()
-        self._invalidate_results("Scan mode changed. Run a new scan to refresh the results.")
+        mode = self.mode_combo.currentData()
+        if self.settings is not None and mode:
+            self.settings.set_default_scan_mode(mode)
+        self._mark_results_stale(
+            "Scan mode changed. These results came from the previous setting."
+        )
 
     def _on_paths_changed(self, paths: List[str]) -> None:
-        # Always clear results from a previous image before showing a new one.
+        # A different image is a different subject: clear the previous result.
         self._invalidate_results()
+        self._update_clipboard_notice(list(paths))
         if paths:
             self.banner.setVisible(False)
         self._set_preview(paths[0] if len(paths) == 1 else None)
@@ -230,6 +331,7 @@ class ScannerPage(BasePage):
         self.banner.show_message(level, title, scrub_paths(message))
 
     def _invalidate_results(self, reason: str = "") -> None:
+        self._results_stale = False
         had_results = bool(self.results) or self.stack.currentIndex() == 1
         if not had_results:
             return
@@ -247,16 +349,30 @@ class ScannerPage(BasePage):
         self._set_preview(None)
         for key in (
             "Filename",
+            "Source",
             "Format",
             "Dimensions",
             "File size",
-            "Backend",
+            "Metadata engine",
             "Scan mode",
             "Embedded tags (raw)",
         ):
             self.file_card.set_value(key, "—")
         if reason:
             self.banner.show_message("info", "Previous scan results cleared", reason)
+
+    def _mark_results_stale(self, reason: str) -> None:
+        """Keep results visible but label them as belonging to old settings."""
+        if not self.results:
+            return
+        self._results_stale = True
+        self.banner.show_message(
+            "warning",
+            "Results from previous settings",
+            reason + " Re-run the scan to refresh them.",
+            action_text="Re-run scan",
+            action=self.start_scan,
+        )
 
     def _update_empty_state(self) -> None:
         if self._busy:
@@ -297,80 +413,45 @@ class ScannerPage(BasePage):
         self._update_empty_state()
 
     def _apply_paths(self, paths: List[str], auto_scan: bool = True) -> bool:
-        """Single validated entry point for Open, Paste, drag-and-drop and manual paths."""
-        if not paths:
-            self.selector.clear()
-            self.banner.show_message(
-                "warning", "No image selected", "Choose an image before scanning."
+        """Single validated entry point for Open, Paste, drag-and-drop and manual paths.
+
+        Presentation-level validation lives in :class:`ImageInput`; this method
+        reuses it instead of keeping a second copy of the rules.  The backend
+        still performs its own authoritative file validation during the scan.
+        """
+        normalized, error, rejected = self.selector.validate_paths(
+            paths, partial=self.selector.multi
+        )
+        if error is not None:
+            title, message = error
+            level = (
+                "warning"
+                if title in ("No image selected", "Enter an image path", "No image dropped")
+                else "error"
             )
-            return False
-        normalized: List[str] = []
-        for raw in paths:
-            text = str(raw or "").strip()
-            if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
-                text = text[1:-1].strip()
-            if not text:
-                continue
-            candidate = Path(text).expanduser()
-            if not candidate.exists():
-                self.banner.show_message(
-                    "error",
-                    "Image path not found",
-                    f"The path does not exist: {scrub_paths(text)}",
-                )
-                return False
-            if not candidate.is_file():
-                self.banner.show_message(
-                    "error",
-                    "Not a file",
-                    "The selected path is a directory or another non-file entry. Choose an image file.",
-                )
-                return False
-            if candidate.suffix.lower() not in config.SUPPORTED_EXTENSIONS:
-                supported = ", ".join(sorted(config.SUPPORTED_EXTENSIONS))
-                self.banner.show_message(
-                    "error",
-                    "Unsupported image format",
-                    f"Supported extensions are: {supported}.",
-                )
-                return False
-            try:
-                size = candidate.stat().st_size
-            except OSError as exc:
-                self.banner.show_message(
-                    "error",
-                    "Image cannot be read",
-                    scrub_paths(f"The file could not be read: {exc.strerror or exc}."),
-                )
-                return False
-            if size > config.MAX_FILE_SIZE_BYTES:
-                self.banner.show_message(
-                    "error",
-                    "Image is too large",
-                    f"This file is {human_bytes(size)}. The configured limit is "
-                    f"{human_bytes(config.MAX_FILE_SIZE_BYTES)}.",
-                )
-                return False
-            if size == 0 or not os.access(candidate, os.R_OK):
-                self.banner.show_message(
-                    "error",
-                    "Image cannot be read",
-                    "The file is empty or cannot be read with the current permissions.",
-                )
-                return False
-            normalized.append(str(candidate))
-        if not normalized:
-            self.banner.show_message(
-                "warning", "No image selected", "Enter or choose a valid image path."
-            )
+            self.banner.show_message(level, title, scrub_paths(message))
             return False
 
         self.banner.setVisible(False)
         # Clear the previous image's results before the new selection appears.
         self._invalidate_results()
         self.selector.set_paths(normalized)
+        names = ""
+        if rejected:
+            names = ", ".join(sanitize_text(n, limit=120) for n in rejected[:6])
+            if len(rejected) > 6:
+                names += f", +{len(rejected) - 6} more"
         if auto_scan:
             self.start_scan()
+        # Show the "skipped" notice after start_scan so the scan banner does
+        # not hide it, and never let a scan overwrite it mid-run.
+        if rejected and not self._busy:
+            self.banner.show_message(
+                "warning",
+                "Some files were skipped",
+                f"Added {len(normalized)} image(s). {len(rejected)} file(s) could not be "
+                f"added and were skipped: {scrub_paths(names)}.",
+            )
         return True
 
     def choose_file(self, auto_scan: bool = True) -> None:
@@ -415,9 +496,10 @@ class ScannerPage(BasePage):
             return
         self.banner.show_message(
             "success",
-            "Image pasted from clipboard",
+            "Clipboard image imported",
             f"Saved a private temporary copy as {sanitize_text(path.name, limit=200)}. "
-            "The clipboard image is never modified.",
+            "Only the visible pixels were imported: this scan cannot reveal hidden "
+            "metadata from the original file. Choose the original file for a complete check.",
         )
 
     # ------------------------------------------------------------------
@@ -454,57 +536,110 @@ class ScannerPage(BasePage):
             return
         mode = self.mode_combo.currentData() or "standard"
         self.banner.setVisible(False)
+        self._results_stale = False
+        self._aggregate_banner = False
         self._invalidate_results()
         self._set_busy(True)
-        self.runner = TaskRunner(
-            lambda progress, _file_progress: services.scan_many(paths, mode, progress),
+        runner = TaskRunner(
+            lambda progress, _file_progress: services.scan_many(
+                paths, mode, progress, cancel_event=runner.cancel_event
+            ),
             self,
         )
+        self.runner = runner
         self.runner.progress.connect(self.controller.update)
         self.runner.finished.connect(self._on_scan_finished)
         self.runner.failed.connect(self._on_scan_failed)
         self.runner.start()
+        if hasattr(self.window(), "set_cancel_runner"):
+            self.window().set_cancel_runner(runner)
 
     def _on_scan_finished(self, results) -> None:
         self._set_busy(False)
         self.results = list(results or [])
+        self._results_stale = False
+        self._aggregate_banner = True
         for result in self.results:
             self.session.record_scan(result)
-        valid = sum(1 for r in self.results if r.validation.is_valid)
-        self.controller.end(f"Scanned {len(self.results)} image(s)", "success")
         if not self.results:
+            self.controller.end("Scan returned no results", "warning")
             self.banner.show_message("warning", "No results", "The scan returned no results.")
             return
+
+        # M1: count what actually happened.  A scan that rejected every file is
+        # not a success, even if the backend returned result objects for them.
+        scanned = [r for r in self.results if r.validation.is_valid and r.privacy_report]
+        rejected = [r for r in self.results if not r.validation.is_valid]
+        unreadable = [
+            r for r in self.results if r.validation.is_valid and not r.privacy_report
+        ]
+        failed_count = len(rejected) + len(unreadable)
+        total = len(self.results)
+
+        if not scanned:
+            self.controller.end(
+                f"Scan failed — 0 of {total} image(s) could be read", "error"
+            )
+            self.banner.show_message(
+                "error",
+                "No image could be scanned",
+                f"All {total} rejected or unreadable image(s) were skipped. "
+                "Choose readable JPEG, PNG, WebP, TIFF or BMP files and try again.",
+            )
+            self._populate_results()
+            return
+
+        if failed_count:
+            self.controller.end(
+                f"Scanned {len(scanned)} of {total} image(s) — {failed_count} rejected",
+                "warning",
+            )
+            self.banner.show_message(
+                "warning",
+                "Scanned with rejected files",
+                f"Scanned {len(scanned)} of {total} image(s). "
+                f"Rejected {len(rejected)} and unreadable {len(unreadable)} "
+                "file(s) are listed with their reason. "
+                "Metadata was read without modifying any original file.",
+            )
+        else:
+            self.controller.end(f"Scanned {len(scanned)} image(s)", "success")
+            self.banner.show_message(
+                "success",
+                "Scan complete",
+                "Metadata was read without modifying any original file."
+                if len(scanned) > 1
+                else "Metadata was read without modifying the original file.",
+            )
+        self._populate_results()
+
+    def _populate_results(self) -> None:
         self.result_combo.blockSignals(True)
         self.result_combo.clear()
         for index, result in enumerate(self.results):
             name = sanitize_text(Path(result.file_path).name, limit=200)
-            status = "invalid" if not result.validation.is_valid else (
-                f"{result.privacy_report.overall_risk.value.lower()} risk"
-                if result.privacy_report else "scanned"
-            )
+            if not result.validation.is_valid:
+                status = "rejected"
+            elif not result.privacy_report:
+                status = "unreadable"
+            else:
+                status = f"{result.privacy_report.overall_risk.value.lower()} risk"
             self.result_combo.addItem(f"{name} — {status}", index)
         self.result_combo.blockSignals(False)
+        # Show valid results before rejected/unreadable ones.
+        first_valid = next(
+            (
+                i
+                for i, r in enumerate(self.results)
+                if r.validation.is_valid and r.privacy_report
+            ),
+            0,
+        )
         self.result_combo.setVisible(len(self.results) > 1)
         self.showing_label.setVisible(len(self.results) > 1)
-        self.result_combo.setCurrentIndex(0)
+        self.result_combo.setCurrentIndex(first_valid)
         self.stack.setCurrentIndex(1)
-        self._select_result(0)
-        if len(self.results) == 1:
-            if valid:
-                self.banner.show_message(
-                    "success",
-                    "Scan complete",
-                    "Metadata was read without modifying the original file.",
-                )
-            else:
-                result = self.results[0]
-                self.banner.show_message(
-                    "error",
-                    "Image validation failed",
-                    scrub_paths("; ".join(result.validation.errors))
-                    or "The file is not a readable supported image.",
-                )
+        self._select_result(first_valid)
 
     def _on_scan_failed(self, message: str) -> None:
         self._set_busy(False)
@@ -524,6 +659,12 @@ class ScannerPage(BasePage):
         self._set_preview(result.file_path if validation.is_valid else None)
         self.risk_card.set_report(result.privacy_report)
         self.file_card.set_value("Filename", sanitize_text(result.file_path.name, limit=300))
+        self.file_card.set_value(
+            "Source",
+            "Clipboard image — pixels only"
+            if self._is_clipboard_result(result)
+            else "Image file",
+        )
         self.file_card.set_value("Format", sanitize_text(validation.format_name or "Unknown", limit=120))
         dims = (
             f"{validation.dimensions[0]} × {validation.dimensions[1]}"
@@ -532,7 +673,7 @@ class ScannerPage(BasePage):
         self.file_card.set_value("Dimensions", dims)
         self.file_card.set_value("File size", human_bytes(validation.file_size))
         self.file_card.set_value(
-            "Backend",
+            "Metadata engine",
             f"{result.scanner_backend} {result.backend_version or ''}".strip(),
         )
         self.file_card.set_value("Scan mode", result.mode)
@@ -548,6 +689,10 @@ class ScannerPage(BasePage):
         self._render_banner(result)
 
     def _render_banner(self, result) -> None:
+        # Never let a per-result banner replace the aggregate outcome banner
+        # produced at the end of the whole scan (see `_on_scan_finished`).
+        if self._aggregate_banner:
+            return
         if not result.validation.is_valid:
             self.banner.show_message(
                 "error",
@@ -652,23 +797,21 @@ class ScannerPage(BasePage):
             self.preview_label.setText("No preview available")
             return
         try:
-            pixmap = QPixmap(str(path))
+            target_w = max(120, self.preview_label.width() - 8)
+            target_h = max(120, self.preview_label.height() - 8)
+            pixmap = scaled_preview_pixmap(path, target_w, target_h)
         except Exception:
             pixmap = QPixmap()
         if pixmap.isNull():
             self.preview_label.setPixmap(QPixmap())
             self.preview_label.setText("Preview unavailable for this file")
             return
-        target_w = max(120, self.preview_label.width() - 8)
-        target_h = max(120, self.preview_label.height() - 8)
-        scaled = pixmap.scaled(
-            target_w,
-            target_h,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
         self.preview_label.setText("")
-        self.preview_label.setPixmap(scaled)
+        self.preview_label.setPixmap(pixmap)
+
+    def _refresh_preview_after_resize(self) -> None:
+        if self._preview_path:
+            self._set_preview(self._preview_path)
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
@@ -678,5 +821,7 @@ class ScannerPage(BasePage):
         margins = self.content.contentsMargins()
         if margins.left() != side:
             self.set_content_margins(side, 8, side, 28)
+        # H8: debounce preview re-decoding during a resize drag so a resize
+        # never queues a decode per pixel.  The cached thumbnail is reused.
         if self._preview_path:
-            self._set_preview(self._preview_path)
+            self._preview_timer.start(90)
