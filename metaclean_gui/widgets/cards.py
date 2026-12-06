@@ -708,6 +708,12 @@ class KeyValueGrid(Card):
         key_label = label(key, "muted")
         key_label.setMinimumWidth(150)
         value_label = label(value, "mono", wrap=True)
+        # Long filenames/paths must not pin the card's minimum width; let the
+        # value shrink and wrap instead of forcing horizontal overflow.
+        value_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        value_label.setMinimumWidth(0)
         value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(key_label, 0)
         row.addWidget(value_label, 1)

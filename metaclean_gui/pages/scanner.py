@@ -186,7 +186,9 @@ class ScannerPage(BasePage):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(3)
         self._clipboard_notice_title = label(
-            "Clipboard image — the original file's metadata cannot be checked", "sectionTitle"
+            "Clipboard image — the original file's metadata cannot be checked",
+            "sectionTitle",
+            wrap=True,
         )
         self._clipboard_notice_text = label(
             "A pasted image usually contains only the visible pixels. It cannot show "

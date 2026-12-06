@@ -99,7 +99,12 @@ class ImageInput(QFrame):
         header.addWidget(label(title, "statLabel"))
         header.addStretch(1)
         if hint:
-            header.addWidget(label(hint, "faint"))
+            hint_label = label(hint, "faint", wrap=True)
+            hint_label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            hint_label.setMinimumWidth(0)
+            header.addWidget(hint_label, 0)
         outer.addLayout(header)
 
         self.drop_zone = QFrame()
