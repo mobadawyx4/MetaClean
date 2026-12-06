@@ -573,3 +573,12 @@ def test_json_preview_is_monospace(window, qapp) -> None:
     window.navigate("reports")
     page = window.pages["reports"]
     assert "monospace" in page.json_preview.styleSheet().lower()
+
+
+def test_temp_dir_uses_platform_standard_paths(qapp) -> None:
+    """Clipboard cache resolves through Qt standard paths, not a hard-coded dir."""
+    from metaclean_gui.util import _private_cache_base
+
+    base = _private_cache_base()
+    assert base.is_absolute()
+    assert base.name == "metaclean"

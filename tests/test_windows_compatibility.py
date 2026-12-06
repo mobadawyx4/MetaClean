@@ -101,15 +101,3 @@ def test_case_sensitivity_matches_platform(tmp_path: Path) -> None:
     else:
         # POSIX is case-sensitive: they are distinct entries.
         assert lower.exists() and not upper.exists()
-
-
-def test_temp_dir_is_used_through_platform_api() -> None:
-    """Clipboard cache must resolve through Qt standard paths, not a hard-coded dir."""
-    from metaclean_gui.util import _private_cache_base
-
-    base = _private_cache_base()
-    assert base.is_absolute()
-    if os.name == "nt":
-        assert "\\" in str(base) or str(base).startswith(str(Path.home()).split("\\")[0])
-    else:
-        assert str(base).startswith("/")

@@ -44,18 +44,37 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # Explicit download so the version is pinned and verifiable.
+          # Prefer the official 64-bit Windows archive; fall back to Chocolatey.
           $ErrorActionPreference = 'Stop'
-          $version = '13.10'
-          $url = "https://exiftool.org/exiftool-$version.zip"
+          $version = if ($env:EXIFTOOL_VERSION) { $env:EXIFTOOL_VERSION } else { '13.65' }
+          $url = "https://sourceforge.net/projects/exiftool/files/exiftool-${version}_64.zip/download"
           $tools = Join-Path $env:RUNNER_TEMP 'exiftool'
           New-Item -ItemType Directory -Force -Path $tools | Out-Null
-          Invoke-WebRequest -Uri $url -OutFile "$tools\exiftool.zip" -UseBasicParsing
-          Expand-Archive -Path "$tools\exiftool.zip" -DestinationPath $tools -Force
-          $exe = Get-ChildItem -Path $tools -Filter 'exiftool*.exe' -Recurse | Select-Object -First 1
-          if (-not $exe) { throw 'exiftool executable not found after extraction' }
-          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
-          Write-Host "ExifTool directory added to PATH: $($exe.DirectoryName)"
+          $ok = $false
+          try {
+            Invoke-WebRequest -Uri $url -OutFile "$tools\exiftool.zip" -UseBasicParsing
+            Expand-Archive -Path "$tools\exiftool.zip" -DestinationPath $tools -Force
+            # The archive contains "exiftool(-k).exe"; rename to exiftool.exe.
+            $launcher = Get-ChildItem -Path $tools -Recurse -Filter 'exiftool*.exe' | Select-Object -First 1
+            if ($launcher) {
+              $dir = $launcher.DirectoryName
+              $exe = Join-Path $dir 'exiftool.exe'
+              if ($launcher.Name -ne 'exiftool.exe') {
+                Copy-Item $launcher.FullName $exe -Force
+              }
+              Add-Content -Path $env:GITHUB_PATH -Value $dir
+              $ok = $true
+              Write-Host "ExifTool installed from archive in $dir"
+            }
+          } catch {
+            Write-Host "Archive download failed: $($_.Exception.Message)"
+          }
+          if (-not $ok) {
+            Write-Host "Falling back to Chocolatey..."
+            choco install exiftool -y --no-progress
+            $chocoBin = Join-Path $env:ChocolateyInstall 'bin'
+            if (Test-Path $chocoBin) { Add-Content -Path $env:GITHUB_PATH -Value $chocoBin }
+          }
 
       - name: Verify ExifTool
         shell: bash
@@ -93,9 +112,18 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-gui.txt
 
-      - name: Install ExifTool
+      - name: Install Qt system libraries
         run: |
           sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libglib2.0-0 libdbus-1-3 libxkbcommon0 \
+            libfontconfig1 libfreetype6 libx11-6 libxcb1 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libxcb-xkb1 libxrender1 libxext6 libxi6
+
+      - name: Install ExifTool
+        run: |
           sudo apt-get install -y libimage-exiftool-perl
           exiftool -ver
 
@@ -135,17 +163,36 @@ jobs:
       - name: Install ExifTool (Windows)
         shell: pwsh
         run: |
+          # Prefer the official 64-bit Windows archive; fall back to Chocolatey.
           $ErrorActionPreference = 'Stop'
-          $version = '13.10'
-          $url = "https://exiftool.org/exiftool-$version.zip"
+          $version = if ($env:EXIFTOOL_VERSION) { $env:EXIFTOOL_VERSION } else { '13.65' }
+          $url = "https://sourceforge.net/projects/exiftool/files/exiftool-${version}_64.zip/download"
           $tools = Join-Path $env:RUNNER_TEMP 'exiftool'
           New-Item -ItemType Directory -Force -Path $tools | Out-Null
-          Invoke-WebRequest -Uri $url -OutFile "$tools\exiftool.zip" -UseBasicParsing
-          Expand-Archive -Path "$tools\exiftool.zip" -DestinationPath $tools -Force
-          $exe = Get-ChildItem -Path $tools -Filter 'exiftool*.exe' -Recurse | Select-Object -First 1
-          if (-not $exe) { throw 'exiftool executable not found after extraction' }
-          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
-          Write-Host "ExifTool directory added to PATH: $($exe.DirectoryName)"
+          $ok = $false
+          try {
+            Invoke-WebRequest -Uri $url -OutFile "$tools\exiftool.zip" -UseBasicParsing
+            Expand-Archive -Path "$tools\exiftool.zip" -DestinationPath $tools -Force
+            $launcher = Get-ChildItem -Path $tools -Recurse -Filter 'exiftool*.exe' | Select-Object -First 1
+            if ($launcher) {
+              $dir = $launcher.DirectoryName
+              $exe = Join-Path $dir 'exiftool.exe'
+              if ($launcher.Name -ne 'exiftool.exe') {
+                Copy-Item $launcher.FullName $exe -Force
+              }
+              Add-Content -Path $env:GITHUB_PATH -Value $dir
+              $ok = $true
+              Write-Host "ExifTool installed from archive in $dir"
+            }
+          } catch {
+            Write-Host "Archive download failed: $($_.Exception.Message)"
+          }
+          if (-not $ok) {
+            Write-Host "Falling back to Chocolatey..."
+            choco install exiftool -y --no-progress
+            $chocoBin = Join-Path $env:ChocolateyInstall 'bin'
+            if (Test-Path $chocoBin) { Add-Content -Path $env:GITHUB_PATH -Value $chocoBin }
+          }
 
       - name: Verify ExifTool
         shell: pwsh
