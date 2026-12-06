@@ -786,6 +786,7 @@ class GPSCard(Card):
         summary_layout.setHorizontalSpacing(18)
         summary_layout.setVerticalSpacing(4)
         self._compact_layout = summary_layout
+        summary_layout.setColumnStretch(1, 1)
         self.compact_rows: Dict[str, QLabel] = {}
         self.summary_container.setVisible(False)
         self.body.addWidget(self.summary_container)
@@ -797,6 +798,7 @@ class GPSCard(Card):
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(12)
         self.grid.setVerticalSpacing(6)
+        self.grid.setColumnStretch(1, 1)
         details_layout.addLayout(self.grid)
         self._rows: Dict[str, QLabel] = {}
         self._gps = None
@@ -844,6 +846,10 @@ class GPSCard(Card):
         if key not in self.compact_rows:
             key_label = label(key, "muted")
             value_label = label(value, "mono", wrap=True)
+            value_label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            value_label.setMinimumWidth(0)
             value_label.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
@@ -883,6 +889,10 @@ class GPSCard(Card):
         if key not in self._rows:
             k = label(key, "muted")
             v = label(value, "mono", wrap=True)
+            v.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            v.setMinimumWidth(0)
             v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.grid.addWidget(k, row, 0)
             self.grid.addWidget(v, row, 1)
@@ -1439,8 +1449,9 @@ class PropertyRowWidget(QWidget):
         self.value_label = label("", "mono", wrap=True)
         self.value_label.setWordWrap(True)
         self.value_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        self.value_label.setMinimumWidth(0)
         self.value_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
