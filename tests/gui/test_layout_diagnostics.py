@@ -1,21 +1,20 @@
 """TEMPORARY diagnostics for the Windows responsive-layout issue.
 
-This module is committed only to the temporary validation branch so the
-GitHub Actions Windows runner can print the real widget hierarchy.  It is
-removed before the change is proposed for main.
+Committed only to the temporary validation branch so the GitHub Actions
+Windows runner can print the real widget hierarchy.  Removed before the change
+is proposed for main.
 """
 
 from __future__ import annotations
 
 import os
 
-from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
+from PySide6.QtWidgets import QWidget
 
 from .helpers import process_events, wait_until_idle
 
 
-def _dump(widget: QWidget, indent: int = 0) -> None:
-    pad = "  " * indent
+def _line(widget: QWidget, indent: int) -> str:
     policy = widget.sizePolicy()
     try:
         minhint = widget.minimumSizeHint().width()
@@ -24,25 +23,51 @@ def _dump(widget: QWidget, indent: int = 0) -> None:
     try:
         sizhint = widget.sizeHint().width()
     except Exception:
-        minhint = -1
+        sizhint = -1
     parent = widget.parentWidget()
-    print(
-        f"{pad}{widget.metaObject().className()} "
-        f"name={widget.objectName()!r} "
-        f"w={widget.width()} min={widget.minimumWidth()} max={widget.maximumWidth()} "
+    return (
+        f"{'  ' * indent}{widget.metaObject().className()} "
+        f"name={widget.objectName()!r} w={widget.width()} "
+        f"min={widget.minimumWidth()} max={widget.maximumWidth()} "
         f"minHint={minhint} sizeHint={sizhint} "
-        f"policy={policy.horizontalPolicy().name} "
+        f"pol={policy.horizontalPolicy().name} "
         f"parent={parent.metaObject().className() if parent else None}"
     )
 
 
-def _walk(widget: QWidget, depth: int = 0, maxdepth: int = 4) -> None:
-    _dump(widget, depth)
-    if depth >= maxdepth:
+def _children(widget: QWidget):
+    return [c for c in widget.children() if isinstance(c, QWidget)]
+
+
+def _dump_tree(widget: QWidget, indent: int = 0, maxdepth: int = 3) -> None:
+    print(_line(widget, indent))
+    if indent >= maxdepth:
         return
-    for child in widget.findChildren(QWidget, options=None):
-        if child.parentWidget() is widget:
-            _walk(child, depth + 1, maxdepth)
+    for child in _children(widget):
+        _dump_tree(child, indent + 1, maxdepth)
+
+
+def _find_wide(min_width: int = 1000) -> list[str]:
+    """Report every widget whose minimumSizeHint (or min width) is large."""
+    app = __import__("PySide6.QtWidgets", fromlist=["QApplication"]).QApplication.instance()
+    out = []
+    for top in app.topLevelWidgets():
+        for child in [top] + top.findChildren(QWidget):
+            try:
+                hint = child.minimumSizeHint().width()
+            except Exception:
+                hint = -1
+            if child.minimumWidth() >= min_width or hint >= min_width:
+                chain = []
+                p = child
+                while p is not None:
+                    chain.append(f"{p.metaObject().className()}:{p.objectName()}")
+                    p = p.parentWidget()
+                out.append(
+                    f"minWidth={child.minimumWidth()} minHint={hint} "
+                    f"w={child.width()} chain={' < '.join(chain)}"
+                )
+    return out
 
 
 def _scan(window, qapp, image):
@@ -57,21 +82,21 @@ def _scan(window, qapp, image):
 def test_dump_layout_diagnostics(window, qapp, jpeg_with_gps_and_date) -> None:
     print("=== DIAGNOSTIC: platform", os.name)
     page = _scan(window, qapp, jpeg_with_gps_and_date)
-    for width in (1360, 1200, 1080):
+    for width in (1360, 1080):
         window.resize(width, 720)
         for _ in range(12):
             process_events(qapp)
-        print(f"\n=== window.resize({width}) -> win={window.width()} page={page.width()} ===")
-        print("--- page scroll area ---")
-        _dump(page.scroll)
-        _dump(page._canvas)
-        print("--- direct canvas children ---")
-        for child in page._canvas.findChildren(QWidget, options=None):
-            if child.parentWidget() is page._canvas:
-                _dump(child)
-        print("--- risk card subtree ---")
-        _walk(page.risk_card, 0, 3)
-        print("--- metadata panel ---")
-        _walk(page.metadata_panel, 0, 2)
-    # Force a pass so CI shows output even if asserts are added later.
+        print(
+            f"\n=== window.resize({width}) -> win={window.width()} "
+            f"page={page.width()} viewport={page.scroll.viewport().width()} ==="
+        )
+        print("--- scroll viewport + canvas ---")
+        print(_line(page.scroll.viewport(), 1))
+        print(_line(page._canvas, 1))
+        print("--- canvas direct children ---")
+        for child in _children(page._canvas):
+            print(_line(child, 2))
+        print("--- widgets with min width/hint >= 1000 ---")
+        for row in _find_wide(1000):
+            print(" ", row)
     assert page is not None
