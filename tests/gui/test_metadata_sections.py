@@ -84,9 +84,13 @@ def test_rows_are_aligned_wrapped_and_never_empty(
     for row in card._rows:
         assert row.prop.value.strip()
         assert row.value_label.wordWrap() is True
-        assert (
-            row.value_label.sizePolicy().horizontalPolicy()
-            == QSizePolicy.Policy.Expanding
+        # The value column must occupy the available width and wrap.  ``Ignored``
+        # is used on Windows-metric layouts so a long unbreakable value (e.g. a
+        # temp path) cannot pin the page's minimum width; both policies fill the
+        # row, so either is acceptable here.
+        assert row.value_label.sizePolicy().horizontalPolicy() in (
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
         )
         assert row.value_label.geometry().x() > row.label_label.geometry().x()
 

@@ -1448,6 +1448,9 @@ class PropertyRowWidget(QWidget):
 
         self.value_label = label("", "mono", wrap=True)
         self.value_label.setWordWrap(True)
+        # ``Ignored`` lets a long unbreakable value (a temp path, a data URI)
+        # shrink and wrap instead of pinning the card's minimum width, which
+        # would force the scanner page wider than the window on Windows.
         self.value_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
