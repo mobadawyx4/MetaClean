@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication
 from metaclean_gui.widgets.cards import RiskSummaryCard, ScannerRiskSummaryCard
 from metaclean_gui.widgets.metadata_view import MetadataValueDialog
 
-from .helpers import process_events, wait_until_idle
+from .helpers import process_events, wait_for, wait_until_idle
 
 LEVEL_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFORMATIONAL": 4}
 
@@ -290,10 +290,9 @@ def test_both_themes_and_responsive_widths(
         (1080, 720),
     ):
         window.resize(width, height)
-        # Let the resize propagate through the widget tree; Windows needs more
-        # than one event pass before child layouts reflow.
-        for _ in range(10):
-            process_events(qapp)
+        # Windows delivers the resize/layout over real event-loop turns; a
+        # single processEvents pass can leave children at their previous size.
+        wait_for(lambda: page.risk_card.width() <= page.width(), 5000)
         assert page.risk_card.width() <= page.width()
         assert page.file_card.width() <= page.width()
         assert page.metadata_panel.width() <= page.width()

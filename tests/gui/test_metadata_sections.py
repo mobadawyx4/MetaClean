@@ -11,7 +11,7 @@ from metaclean_gui.labels import human_bytes
 from metaclean_gui.metadata_sections import _FILE_TAG_NAMES, _normalise
 from metaclean_gui.widgets.metadata_view import MetadataValueDialog
 
-from .helpers import process_events, wait_until_idle
+from .helpers import process_events, wait_for, wait_until_idle
 
 
 def _scan(window, qapp, path: Path):
@@ -255,13 +255,11 @@ def test_responsive_resize_and_both_themes(
 
     for width in (1080, 1500):
         window.resize(width, 820)
-        # Let the resize propagate through the widget tree; Windows needs more
-        # than one event pass before child layouts reflow.
-        for _ in range(10):
-            process_events(qapp)
+        # Windows delivers the resize/layout over real event-loop turns.
+        wait_for(lambda: panel.technical_section.width() <= window.width(), 5000)
         panel.set_technical_visible(True)
-        for _ in range(4):
-            process_events(qapp)
+        wait_for(lambda: panel.technical_section.isVisible(), 5000)
+        wait_for(lambda: panel.technical_section.width() <= window.width(), 5000)
         # Compare against the actual window width: Qt may refuse to shrink below
         # its real minimum size, and the meaningful invariant is that no child
         # is wider than the window it lives in (no horizontal overflow).
