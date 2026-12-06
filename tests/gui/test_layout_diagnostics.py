@@ -1,8 +1,10 @@
-"""TEMPORARY diagnostic: explain the constant 32px scroll overflow."""
+"""TEMPORARY diagnostic: non-label widgets forcing canvas width."""
 
 from __future__ import annotations
 
 import pathlib
+
+from PySide6.QtWidgets import QLabel, QWidget
 
 from .helpers import process_events, wait_until_idle
 
@@ -16,25 +18,31 @@ def _scan(window, qapp, image):
     return page
 
 
-def test_explain_32(window, qapp, jpeg_with_gps_and_date) -> None:
+def test_nonlabel_widths(window, qapp, jpeg_with_gps_and_date) -> None:
     page = _scan(window, qapp, jpeg_with_gps_and_date)
-    report = []
-    for width in (1366, 1080):
-        window.resize(width, 720)
-        for _ in range(15):
-            process_events(qapp)
-        bar = page.scroll
-        vbar = bar.verticalScrollBar()
-        hbar = bar.horizontalScrollBar()
-        report.append(
-            f"win={window.width()} viewport={bar.viewport().width()} "
-            f"canvasW={page._canvas.width()} canvasMinW={page._canvas.minimumWidth()} "
-            f"canvasMinHint={page._canvas.minimumSizeHint().width()} "
-            f"hMax={hbar.maximum()} vVisible={vbar.isVisible()} vW={vbar.width()} "
-            f"vpolicy={bar.verticalScrollBarPolicy().name} "
-            f"wResizable={bar.widgetResizable()} frame={bar.frameWidth()} "
-            f"vpMargins={bar.viewportMargins().left()}/{bar.viewportMargins().right()}"
-        )
+    window.resize(1366, 720)
+    for _ in range(15):
+        process_events(qapp)
+    rows = []
+    for w in page.findChildren(QWidget):
+        try:
+            hint = w.minimumSizeHint().width()
+        except Exception:
+            hint = -1
+        # skip the QLabels already handled
+        if isinstance(w, QLabel):
+            continue
+        if hint >= 120:
+            chain = []
+            p = w
+            while p is not None and len(chain) < 6:
+                chain.append(f"{p.metaObject().className()}:{p.objectName()}")
+                p = p.parentWidget()
+            rows.append((hint, " > ".join(chain), w.width()))
+    rows.sort(reverse=True)
+    report = [f"=== DIAG canvasMinHint={page._canvas.minimumSizeHint().width()} ==="]
+    for hint, chain, w in rows[:25]:
+        report.append(f"  minHint={hint} w={w} chain={chain}")
     text = "\n".join(report)
     print(text)
     pathlib.Path("layout_diagnostics.txt").write_text(text, encoding="utf-8")
