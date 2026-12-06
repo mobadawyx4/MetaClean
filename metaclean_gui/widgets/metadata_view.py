@@ -288,9 +288,13 @@ class FindingRow(QFrame):
         self.badge = Badge(item.risk_level.value.title(), item.risk_level.value)
         header_layout.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
         self.field_label = label(item.tag_name, "findingField")
+        # ``Ignored`` lets the label shrink below its content hint so a long,
+        # unbreakable tag name cannot pin the whole page's minimum width
+        # (observed on Windows: page min-width jumped to ~1238 px).
         self.field_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        self.field_label.setMinimumWidth(0)
         self.field_label.setToolTip(
             f"Tag: {item.tag_name}\nCategory: {category_label(item.category)}"
         )
@@ -313,8 +317,9 @@ class FindingRow(QFrame):
         value_row.setSpacing(8)
         self.value_label = label("", "findingValue", wrap=True)
         self.value_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        self.value_label.setMinimumWidth(0)
         value_row.addWidget(self.value_label, 1)
         self.copy_value_button = QPushButton()
         self.copy_value_button.setObjectName("iconButton")
@@ -373,6 +378,16 @@ class FindingRow(QFrame):
             value_label.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
+            # A wrapping label still reports its longest unbreakable token as
+            # its minimum width, which can pin the whole page to a very wide
+            # minimum (observed on Windows: 1238 px).  Let the label shrink and
+            # give the value column room to expand so long text wraps and the
+            # detail grid never forces a horizontal minimum.
+            value_label.setWordWrap(True)
+            value_label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            value_label.setMinimumWidth(0)
             self.detail_grid.addWidget(key_label, row, 0, Qt.AlignmentFlag.AlignTop)
             self.detail_grid.addWidget(value_label, row, 1, Qt.AlignmentFlag.AlignTop)
             self._detail_values[key] = value_label
