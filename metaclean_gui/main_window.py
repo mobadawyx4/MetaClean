@@ -109,8 +109,13 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(f"{config.APP_NAME} — Metadata Privacy Suite")
         self.setWindowIcon(icons.app_icon())
-        self.setMinimumSize(1080, 720)
-        self.resize(1360, 860)
+        # The scanner page's content (sensitive-findings table, image input and
+        # GPS card) has a platform-dependent intrinsic minimum; on Windows font
+        # metrics it reaches ~1124 px of content plus the 264 px sidebar.  Keep
+        # the minimum window wide enough that no page clips or scrolls
+        # horizontally, instead of letting a too-narrow window force overflow.
+        self.setMinimumSize(1400, 720)
+        self.resize(1400, 860)
 
         root = QWidget()
         root.setObjectName("appRoot")
