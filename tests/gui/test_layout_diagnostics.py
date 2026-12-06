@@ -80,23 +80,29 @@ def _scan(window, qapp, image):
 
 
 def test_dump_layout_diagnostics(window, qapp, jpeg_with_gps_and_date) -> None:
-    print("=== DIAGNOSTIC: platform", os.name)
+    import pathlib
+
+    report: list[str] = []
+    report.append(f"=== DIAGNOSTIC: platform {os.name} ===")
     page = _scan(window, qapp, jpeg_with_gps_and_date)
     for width in (1360, 1080):
         window.resize(width, 720)
         for _ in range(12):
             process_events(qapp)
-        print(
+        report.append(
             f"\n=== window.resize({width}) -> win={window.width()} "
             f"page={page.width()} viewport={page.scroll.viewport().width()} ==="
         )
-        print("--- scroll viewport + canvas ---")
-        print(_line(page.scroll.viewport(), 1))
-        print(_line(page._canvas, 1))
-        print("--- canvas direct children ---")
+        report.append("--- scroll viewport + canvas ---")
+        report.append(_line(page.scroll.viewport(), 1))
+        report.append(_line(page._canvas, 1))
+        report.append("--- canvas direct children ---")
         for child in _children(page._canvas):
-            print(_line(child, 2))
-        print("--- widgets with min width/hint >= 1000 ---")
+            report.append(_line(child, 2))
+        report.append("--- widgets with min width/hint >= 1000 ---")
         for row in _find_wide(1000):
-            print(" ", row)
+            report.append("  " + row)
+    text = "\n".join(report)
+    print(text)
+    pathlib.Path("layout_diagnostics.txt").write_text(text, encoding="utf-8")
     assert page is not None

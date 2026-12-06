@@ -220,5 +220,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pytest-gui-windows
-          path: report-gui-windows.xml
+          path: |
+            report-gui-windows.xml
+            layout_diagnostics.txt
           if-no-files-found: warn
