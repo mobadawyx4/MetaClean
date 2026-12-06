@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 import tempfile
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Iterable
 
-from PySide6.QtCore import QSize, QUrl, Qt
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QSize, QStandardPaths, QUrl, Qt
+from PySide6.QtGui import QDesktopServices, QImageReader, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -36,6 +37,18 @@ def repolish(widget: QWidget) -> None:
         style.unpolish(widget)
         style.polish(widget)
     widget.update()
+
+
+def default_dialog_directory() -> str:
+    """Start file dialogs in Pictures, then Downloads, then the home folder."""
+    for location in (
+        QStandardPaths.StandardLocation.PicturesLocation,
+        QStandardPaths.StandardLocation.DownloadLocation,
+    ):
+        value = QStandardPaths.writableLocation(location)
+        if value and Path(value).is_dir():
+            return value
+    return str(Path.home())
 
 
 def set_property(widget: QWidget, name: str, value: object) -> None:
@@ -334,17 +347,32 @@ def vbox(*widgets: QWidget, spacing: int = 10, margins: tuple[int, int, int, int
 # ----------------------------------------------------------------------
 
 _CLIPBOARD_DIR_NAME = "metaclean-clipboard"
+_CLIPBOARD_PREFIX = "clipboard-"
+
+
+def _private_cache_base() -> Path:
+    """Return a writable per-user cache directory, cross-platform.
+
+    ``QStandardPaths`` resolves to ``~/.cache`` on Linux and the proper
+    ``AppData/Local`` location on Windows.  If it is unavailable, fall back to
+    a home-relative directory so the clipboard import path never depends on a
+    hard-coded Unix location.
+    """
+    candidate = QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.CacheLocation
+    )
+    if candidate:
+        return Path(candidate) / "metaclean"
+    return Path.home() / ".cache" / "metaclean"
 
 
 def clipboard_temp_dir() -> Path:
     """Return a private per-user directory for clipboard image imports."""
-    base = Path.home() / ".cache" / "metaclean"
+    base = _private_cache_base()
     try:
         base.mkdir(parents=True, exist_ok=True)
         os.chmod(base, 0o700)
     except OSError:
-        import tempfile
-
         suffix = f"-{os.getuid()}" if hasattr(os, "getuid") else ""
         base = Path(tempfile.gettempdir()) / f"metaclean-cache{suffix}"
         base.mkdir(parents=True, exist_ok=True)
@@ -359,6 +387,25 @@ def clipboard_temp_dir() -> Path:
     except OSError:
         pass
     return path
+
+
+def is_clipboard_temp_path(path: str | os.PathLike[str] | None) -> bool:
+    """Return True when *path* lives inside the clipboard import directory.
+
+    Symlinks are rejected instead of followed so a link cannot make an
+    unrelated file look like a cleanup candidate or a clipboard source.
+    """
+    if not path:
+        return False
+    try:
+        candidate = Path(path)
+        if candidate.is_symlink():
+            return False
+        directory = clipboard_temp_dir().resolve()
+        resolved = candidate.resolve(strict=False)
+        return directory == resolved.parent or directory in resolved.parents
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def save_clipboard_image() -> Path | None:
@@ -414,44 +461,135 @@ def save_clipboard_image() -> Path | None:
         return None
 
     directory = clipboard_temp_dir()
-    fd, tmp_name = tempfile.mkstemp(prefix="clipboard-", suffix=".png", dir=str(directory))
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=_CLIPBOARD_PREFIX, suffix=".png", dir=str(directory)
+    )
     tmp_path = Path(tmp_name)
     try:
-        _os.fchmod(fd, 0o600)
-    except Exception:
+        if hasattr(os, "fchmod"):
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
         try:
-            _os.chmod(tmp_path, 0o600)
-        except Exception:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
             pass
-    try:
-        _os.close(fd)
-    except Exception:
-        pass
+    finally:
+        # The descriptor is closed on every path, including permission errors.
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
-    # Save through Qt, then enforce permissions again.
+    # Save through Qt, then enforce permissions again.  The descriptor above is
+    # already closed so Windows can replace the placeholder file safely.
     if not image.save(str(tmp_path), "PNG"):
         try:
             tmp_path.unlink(missing_ok=True)
-        except Exception:
+        except OSError:
             pass
         return None
     try:
-        _os.chmod(tmp_path, 0o600)
-    except Exception:
+        os.chmod(tmp_path, 0o600)
+    except OSError:
         pass
     return tmp_path
 
 
 def cleanup_clipboard_temp_files(max_age_hours: int = 24) -> None:
-    """Best-effort cleanup of old clipboard imports. Never raises."""
+    """Best-effort cleanup of old clipboard imports. Never raises.
+
+    Only files that MetaClean itself creates (``clipboard-*.png`` inside its
+    private clipboard directory, regular files, not symlinks) are considered.
+    User-generated cleaned outputs and unrelated files are never touched.
+    """
     try:
         directory = clipboard_temp_dir()
+        resolved_directory = directory.resolve()
         cutoff = time.time() - max_age_hours * 3600
-        for child in directory.iterdir():
-            try:
-                if child.is_file() and child.stat().st_mtime < cutoff:
-                    child.unlink(missing_ok=True)
-            except Exception:
-                pass
-    except Exception:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                try:
+                    name = entry.name
+                    if not (
+                        name.startswith(_CLIPBOARD_PREFIX)
+                        and name.endswith(".png")
+                        and len(name) > len(_CLIPBOARD_PREFIX) + len(".png")
+                    ):
+                        continue
+                    # Never follow a symlink: unlink only a regular file that is
+                    # a direct child of the private clipboard directory.
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        continue
+                    parent = Path(entry.path).resolve(strict=False).parent
+                    if parent != resolved_directory:
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                    # The "private mode" guard is POSIX-only: on Windows
+                    # ``os.chmod`` only toggles the read-only bit, so a
+                    # clipboard file never reports ``0o077 == 0`` and would be
+                    # leaked forever.  The name, direct-child, regular-file and
+                    # age checks above still prevent deleting user data.
+                    if os.name != "posix" or (info.st_mode & 0o077) == 0:
+                        if info.st_mtime < cutoff:
+                            os.unlink(entry.path)
+                except (OSError, ValueError):
+                    continue
+    except (OSError, RuntimeError, ValueError):
         return
+
+
+# ----------------------------------------------------------------------
+# Cached, scaled image previews
+# ----------------------------------------------------------------------
+
+_PREVIEW_CACHE: "OrderedDict[tuple[str, int, int, int, int], QPixmap]" = OrderedDict()
+_PREVIEW_CACHE_LIMIT = 24
+
+
+def scaled_preview_pixmap(
+    path: str | os.PathLike[str] | None, width: int, height: int
+) -> QPixmap:
+    """Decode only a thumbnail-sized image for previews.
+
+    ``QImageReader`` is asked for a scaled decode, so a large photo is never
+    fully decoded on the GUI thread just to fill a small preview.  The result
+    is cached by path, modification time, size and target dimensions.
+    """
+    if not path:
+        return QPixmap()
+    target_w = max(32, int(width))
+    target_h = max(32, int(height))
+    try:
+        info = Path(path).stat()
+        key = (str(Path(path)), info.st_mtime_ns, info.st_size, target_w, target_h)
+    except OSError:
+        return QPixmap()
+
+    cached = _PREVIEW_CACHE.get(key)
+    if cached is not None:
+        _PREVIEW_CACHE.move_to_end(key)
+        return cached
+
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    source = reader.size()
+    if source.isValid() and source.width() > 0 and source.height() > 0:
+        scaled = source.scaled(
+            QSize(target_w, target_h), Qt.AspectRatioMode.KeepAspectRatio
+        )
+        if scaled.isValid():
+            reader.setScaledSize(scaled)
+    image = reader.read()
+    pixmap = QPixmap.fromImage(image) if not image.isNull() else QPixmap()
+    if not pixmap.isNull():
+        _PREVIEW_CACHE[key] = pixmap
+        while len(_PREVIEW_CACHE) > _PREVIEW_CACHE_LIMIT:
+            _PREVIEW_CACHE.popitem(last=False)
+    return pixmap
+
+
+def clear_preview_cache() -> None:
+    """Drop cached thumbnails (used by tests and after theme changes)."""
+    _PREVIEW_CACHE.clear()

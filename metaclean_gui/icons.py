@@ -105,6 +105,12 @@ _ICONS: Dict[str, str] = {
         '<path d="M12 3 2.8 19a1.6 1.6 0 0 0 1.4 2h15.6a1.6 1.6 0 0 0 1.4-2z"/>'
         '<path d="M12 9v4"/><path d="M12 17h.01"/>'
     ),
+    # A stop-sign octagon, visually distinct from the warning triangle so that
+    # errors never rely on colour alone (L8).
+    "error": (
+        '<path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.8V8.2z"/>'
+        '<path d="m9 9 6 6"/><path d="m15 9-6 6"/>'
+    ),
     "check": ('<path d="m5 12 4.5 4.5L19 7"/>'),
     "close": ('<path d="M6 6l12 12"/><path d="M18 6 6 18"/>'),
     "sun": (

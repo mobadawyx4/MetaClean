@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImageReader
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -37,9 +37,11 @@ from metaclean_gui.util import (
     basename,
     button,
     clear_layout,
+    is_clipboard_temp_path,
     label,
     open_in_file_manager,
     safe_error_text,
+    scaled_preview_pixmap,
     scrub_paths,
     themed_button,
 )
@@ -48,6 +50,7 @@ from metaclean_gui.widgets.cards import (
     Banner,
     Card,
     EmptyState,
+    PathValue,
 )
 from metaclean_gui.widgets.file_selector import PathSelector
 from metaclean_gui.widgets.image_input import ImageInput
@@ -79,6 +82,9 @@ class CleanerPage(BasePage):
         self._source_scan_runner: Optional[TaskRunner] = None
         self._source_scan_token = 0
         self._source_scan = None
+        self._plan = None
+        self._plan_scanning = False
+        self._result_stale = False
         self.setAcceptDrops(True)
 
         self.toolbar = self._build_toolbar()
@@ -107,12 +113,14 @@ class CleanerPage(BasePage):
         self.source_scan_label.setVisible(False)
         self.preview.add(self.source_scan_label)
         self.source_scan_button = themed_button(
-            "Scan source for sensitive metadata",
+            "Re-scan source",
             "scan",
             role="text",
             size=14,
             variant="ghost",
+            tooltip="Re-run the source analysis and rebuild the cleaning plan",
         )
+        self.source_scan_button.setAccessibleName("Re-scan the source image")
         self.source_scan_button.clicked.connect(
             lambda: self._start_source_scan(self.selector.path())
         )
@@ -131,8 +139,16 @@ class CleanerPage(BasePage):
         self._refresh_profile()
         self._refresh_preview()
         self._set_busy(False)
+        self._wire_dialog_dirs()
 
     # ------------------------------------------------------------------
+    def _scan_mode(self) -> str:
+        """Use the saved default scan mode consistently with the other pages."""
+        try:
+            return self.settings.default_scan_mode()
+        except Exception:
+            return "standard"
+
     def _build_toolbar(self) -> Card:
         card = Card()
         top = QHBoxLayout()
@@ -217,8 +233,10 @@ class CleanerPage(BasePage):
         actions = QHBoxLayout()
         actions.setSpacing(8)
         self.clean_button = themed_button(
-            "Clean image", "clean", role="onPrimary", size=17, variant="primary"
+            "Clean image", "clean", role="onPrimary", size=17, variant="primary",
+            tooltip="Write a cleaned copy and verify it. The original is never modified.",
         )
+        self.clean_button.setAccessibleName("Clean image metadata")
         self.clean_button.clicked.connect(self.start_clean)
         actions.addWidget(self.clean_button)
         self.reset_button = button("Reset", variant="ghost")
@@ -226,6 +244,9 @@ class CleanerPage(BasePage):
         actions.addWidget(self.reset_button)
         actions.addStretch(1)
         card.add_layout(actions)
+        self.plan_status = label("", "faint", wrap=True)
+        self.plan_status.setAccessibleName("Cleaning plan status")
+        card.add(self.plan_status)
         return card
 
     # ------------------------------------------------------------------
@@ -241,13 +262,17 @@ class CleanerPage(BasePage):
         )
         self._source_scan_token += 1
         self._source_scan = None
+        self._plan = None
         if paths:
             self.source_scan_label.setText(
-                "Sensitive preview not requested. Click “Scan source for sensitive metadata” to scan this image."
+                "Analyzing the source automatically to build the cleaning plan…"
             )
             self.source_scan_label.setVisible(True)
             self.source_scan_button.setEnabled(not self._busy)
+            self.source_scan_button.setText("Re-scan source")
+            self._start_source_scan(paths[0], automatic=True)
         else:
+            self._plan_scanning = False
             self.source_scan_label.setText("")
             self.source_scan_label.setVisible(False)
             self.source_scan_button.setEnabled(False)
@@ -262,22 +287,30 @@ class CleanerPage(BasePage):
         )
         self.banner.show_message(level, title, scrub_paths(message))
 
-    def _start_source_scan(self, path: Optional[str]) -> None:
+    def _start_source_scan(self, path: Optional[str], *, automatic: bool = False) -> None:
         self._source_scan_token += 1
         self._source_scan = None
+        self._plan = None
+        self._plan_scanning = False
         token = self._source_scan_token
         if not path:
             self.source_scan_label.setText("")
             self.source_scan_label.setVisible(False)
             self.source_scan_button.setEnabled(False)
+            self._update_buttons()
             return
-        self.source_scan_label.setText("Scanning the source for sensitive metadata…")
+        self._plan_scanning = True
+        self.source_scan_label.setText(
+            "Analyzing the source automatically to build the cleaning plan…"
+            if automatic
+            else "Analyzing the source and rebuilding the cleaning plan…"
+        )
         self.source_scan_label.setVisible(True)
         self.source_scan_button.setEnabled(False)
-        self.source_scan_button.setText("Scanning…")
+        self.source_scan_button.setText("Analyzing…")
 
         def work(_progress, _file_progress):
-            return services.scan_single(path, "standard")
+            return services.scan_single(path, self._scan_mode())
 
         self._source_scan_runner = TaskRunner(work, self)
         self._source_scan_runner.finished.connect(
@@ -287,19 +320,23 @@ class CleanerPage(BasePage):
             lambda message: self._on_source_scan_failed(message, token)
         )
         self._source_scan_runner.start()
+        self._update_buttons()
 
     def _on_source_scan_finished(self, scan, token: int) -> None:
         if token != self._source_scan_token:
             return
         self._source_scan_runner = None
         self._source_scan = scan
+        self._plan_scanning = False
         self.source_scan_button.setEnabled(bool(self.selector.path()) and not self._busy)
-        self.source_scan_button.setText("Scan source for sensitive metadata")
+        self.source_scan_button.setText("Re-scan source")
         report = getattr(scan, "privacy_report", None)
         if report is None:
-            self.source_scan_label.setText("Sensitive preview unavailable for this image.")
-            return
-        if report.sensitive_count:
+            self.source_scan_label.setText(
+                "The source was analyzed, but no privacy summary is available. "
+                "The cleaning plan below is still based on the backend scan."
+            )
+        elif report.sensitive_count:
             categories = sorted(
                 {
                     category_label(item.category)
@@ -308,36 +345,48 @@ class CleanerPage(BasePage):
                 }
             )
             self.source_scan_label.setText(
-                f"Detected {report.sensitive_count} sensitive field(s) in the source"
+                f"Source analysis complete. Detected {report.sensitive_count} sensitive field(s)"
                 + (": " + ", ".join(categories) if categories else "")
-                + ". Cleaning removes only the selected profile/categories; verification reports what remains."
+                + ". The cleaning plan below shows what will be removed; verification reports what remains."
             )
         else:
-            self.source_scan_label.setText("No sensitive metadata was detected by the backend scan.")
+            self.source_scan_label.setText(
+                "Source analysis complete. No sensitive metadata was detected by the backend scan."
+            )
+        self._refresh_preview()
+        self._update_buttons()
 
     def _on_source_scan_failed(self, _message: str, token: int) -> None:
         if token != self._source_scan_token:
             return
         self._source_scan_runner = None
+        self._source_scan = None
+        self._plan = None
+        self._plan_scanning = False
         self.source_scan_button.setEnabled(bool(self.selector.path()) and not self._busy)
-        self.source_scan_button.setText("Scan source for sensitive metadata")
+        self.source_scan_button.setText("Re-scan source")
         self.source_scan_label.setText(
-            "Sensitive preview unavailable. Select a valid image and try again."
+            "Source analysis failed, so the cleaning plan is unavailable. "
+            "Select a valid image or choose Re-scan source to try again."
         )
+        self._refresh_preview()
+        self._update_buttons()
 
     def _on_output_changed(self, paths: List[str]) -> None:
         if not paths:
             self._output_manual = False
-        self._invalidate_result(
-            "The output path changed. Clean again to refresh the result."
+        self._plan = None
+        self._mark_result_stale(
+            "The output path changed. These results came from the previous output."
             if paths else ""
         )
         self._refresh_preview()
         self._update_buttons()
 
     def _on_custom_changed(self, _checked: bool) -> None:
-        self._invalidate_result(
-            "Custom categories changed. Clean again to refresh the result."
+        self._plan = None
+        self._mark_result_stale(
+            "Custom categories changed. These results came from the previous selection."
         )
         self._refresh_preview()
         self._update_buttons()
@@ -366,8 +415,9 @@ class CleanerPage(BasePage):
         profile_key = self._current_profile()
         profile = services.profile_details(profile_key)
         custom = profile_key == "custom"
-        self._invalidate_result(
-            "The cleaning profile changed. Clean again to refresh the result."
+        self._plan = None
+        self._mark_result_stale(
+            "The cleaning profile changed. These results came from the previous profile."
         )
         self.custom_card.setVisible(custom)
         if profile is None:
@@ -416,6 +466,7 @@ class CleanerPage(BasePage):
 
     def _refresh_preview(self) -> None:
         clear_layout(self.preview_body)
+        self._plan = None
         if not config.EXIFTOOL_AVAILABLE:
             self.exiftool_label.setText("Pillow fallback · ExifTool not found")
         else:
@@ -430,16 +481,9 @@ class CleanerPage(BasePage):
             preview_label = QLabel()
             preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             preview_label.setMaximumHeight(180)
-            pixmap = QPixmap(input_path)
+            pixmap = scaled_preview_pixmap(input_path, 420, 170)
             if not pixmap.isNull():
-                preview_label.setPixmap(
-                    pixmap.scaled(
-                        420,
-                        170,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
+                preview_label.setPixmap(pixmap)
             else:
                 preview_label.setText("Preview unavailable for this file")
             self.preview_body.addWidget(preview_label)
@@ -448,11 +492,29 @@ class CleanerPage(BasePage):
                 size_text = human_bytes(stat.st_size)
             except (OSError, ValueError):
                 size_text = "unknown size"
-            dims = f"{pixmap.width()} × {pixmap.height()}" if not pixmap.isNull() else "unknown dimensions"
+            try:
+                source_size = QImageReader(input_path).size()
+            except Exception:
+                source_size = None
+            dims = (
+                f"{source_size.width()} × {source_size.height()}"
+                if source_size is not None and source_size.isValid()
+                else "unknown dimensions"
+            )
             fmt = Path(input_path).suffix.lstrip(".").upper() or "unknown format"
             self.preview_body.addWidget(
                 label(f"Source: {basename(input_path)} · {fmt} · {dims} · {size_text}", "mono", wrap=True)
             )
+            if is_clipboard_temp_path(input_path):
+                self.preview_body.addWidget(
+                    label(
+                        "Clipboard image: only the visible pixels were imported. Any hidden "
+                        "metadata that existed in the original file is not present here. "
+                        "Clean the original file instead if you need to sanitize that metadata.",
+                        "warning",
+                        wrap=True,
+                    )
+                )
         else:
             self.preview_body.addWidget(label("Select a source image to begin.", "muted"))
         if profile:
@@ -472,9 +534,12 @@ class CleanerPage(BasePage):
                 label("Select at least one custom category.", "faint")
             )
         if output_path:
-            self.preview_body.addWidget(
-                label(f"Output: {output_path}", "mono", wrap=True)
-            )
+            output_row = QHBoxLayout()
+            output_row.setContentsMargins(0, 0, 0, 0)
+            output_row.setSpacing(8)
+            output_row.addWidget(label("Output", "muted"), 0)
+            output_row.addWidget(PathValue(output_path), 1)
+            self.preview_body.addLayout(output_row)
             exists = Path(output_path).exists()
             if exists:
                 self.preview_body.addWidget(
@@ -509,11 +574,12 @@ class CleanerPage(BasePage):
                     categories=categories,
                     output_path=output_path,
                     scan=self._source_scan,
-                    scan_mode="standard",
+                    scan_mode=self._scan_mode(),
                 )
             except Exception:
                 plan = None
             if plan is not None:
+                self._plan = plan
                 self.preview_body.addWidget(
                     label("CLEANING PLAN", "eyebrow")
                 )
@@ -552,7 +618,9 @@ class CleanerPage(BasePage):
         elif input_path and not self._source_scan:
             self.preview_body.addWidget(
                 label(
-                    "Run 'Scan source for sensitive metadata' to build the deterministic cleaning plan.",
+                    "Analyzing the source to build the deterministic cleaning plan…"
+                    if self._plan_scanning
+                    else "No current cleaning plan. Choose Re-scan source to analyze this image again.",
                     "faint",
                     wrap=True,
                 )
@@ -583,6 +651,7 @@ class CleanerPage(BasePage):
         self.preview.setVisible(has_input and not self.result_card.isVisible())
 
     def _invalidate_result(self, reason: str = "") -> None:
+        self._result_stale = False
         if not self.result_card.isVisible():
             return
         self.result_card.setVisible(False)
@@ -591,13 +660,48 @@ class CleanerPage(BasePage):
         if reason:
             self.banner.show_message("info", "Previous cleaning result cleared", reason)
 
+    def _mark_result_stale(self, reason: str = "") -> None:
+        """Keep the last cleaning result visible but mark it as old."""
+        if not self.result_card.isVisible() or not reason:
+            return
+        self._result_stale = True
+        self.banner.show_message(
+            "warning",
+            "Results from previous settings",
+            reason + " Clean again to refresh the result.",
+            action_text="Clean again",
+            action=self.start_clean,
+        )
+
     def _update_buttons(self) -> None:
         has_input = bool(self.selector.path())
         has_output = bool(self.output_selector.path())
-        valid = has_input and has_output
+        categories = self._selected_categories()
+        valid = has_input and has_output and self._plan is not None
         if self._current_profile() == "custom":
-            valid = valid and bool(self._selected_categories())
+            valid = valid and bool(categories)
         self.clean_button.setEnabled(valid and not self._busy)
+
+        if self._busy:
+            reason = "Cleaning is in progress. Wait for it to finish."
+        elif not has_input:
+            reason = "Select a source image to analyze and build a cleaning plan."
+        elif not categories:
+            reason = "Select at least one custom category to build a cleaning plan."
+        elif not has_output:
+            reason = "Choose an output file before cleaning."
+        elif self._plan is None and self._plan_scanning:
+            reason = "Analyzing the source and building the cleaning plan…"
+        elif self._plan is None:
+            reason = (
+                "The cleaning plan is not current. Choose Re-scan source to "
+                "analyze the image again."
+            )
+        else:
+            reason = "Cleaning plan ready. Review the preview, then clean the image."
+        self.plan_status.setText(reason)
+        self.clean_button.setToolTip(reason)
+        self.clean_button.setAccessibleDescription(reason)
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -635,8 +739,11 @@ class CleanerPage(BasePage):
         self.banner.setVisible(False)
         self._source_scan_token += 1
         self._source_scan = None
+        self._plan = None
+        self._plan_scanning = False
         self.source_scan_label.setText("")
         self.source_scan_label.setVisible(False)
+        self.source_scan_button.setText("Re-scan source")
         self._refresh_preview()
         self._update_buttons()
 
@@ -684,6 +791,59 @@ class CleanerPage(BasePage):
             event.acceptProposedAction()
 
     # ------------------------------------------------------------------
+    def _ensure_plan_for_execution(self) -> bool:
+        """Builds or revalidates the plan before execution.
+
+        The button is disabled while no current plan exists, but this guard also
+        protects programmatic callers.  It never bypasses the backend's own
+        source identity checks; a stale plan is discarded instead.
+        """
+        input_path = self.selector.path()
+        output_path = self.output_selector.path()
+        categories = self._selected_categories()
+        if not input_path or not output_path or not categories:
+            return False
+        plan = self._plan
+        if plan is None:
+            try:
+                scan = self._source_scan or services.scan_single(input_path, self._scan_mode())
+                plan = build_cleaning_plan(
+                    input_path,
+                    categories=categories,
+                    output_path=output_path,
+                    scan=scan,
+                    scan_mode=self._scan_mode(),
+                )
+            except Exception as exc:
+                self.banner.show_message(
+                    "error",
+                    "Cleaning plan unavailable",
+                    scrub_paths(
+                        "The source could not be analyzed, so cleaning was not started. "
+                        f"{safe_error_text(exc)}"
+                    ),
+                )
+                self._plan = None
+                self._update_buttons()
+                return False
+            self._source_scan = scan
+            self._plan = plan
+            self._refresh_preview()
+            self._update_buttons()
+        if not plan.is_source_current():
+            self._plan = None
+            self.banner.show_message(
+                "warning",
+                "Source changed since the plan was built",
+                "The image or its timestamp changed after the cleaning plan was created. "
+                "MetaClean is re-analyzing the source; review the refreshed plan before cleaning.",
+            )
+            self._start_source_scan(input_path, automatic=True)
+            self._refresh_preview()
+            self._update_buttons()
+            return False
+        return True
+
     def start_clean(self) -> None:
         if self._busy:
             return
@@ -708,6 +868,8 @@ class CleanerPage(BasePage):
                 "Invalid output",
                 "The output must differ from the original. The original is never modified.",
             )
+            return
+        if not self._ensure_plan_for_execution():
             return
 
         profile = services.profile_details(profile_key)
@@ -738,12 +900,15 @@ class CleanerPage(BasePage):
         if not self.controller.begin("Cleaning image metadata…"):
             return
         self.banner.setVisible(False)
+        self._result_stale = False
         self.result_card.setVisible(False)
         self._set_busy(True)
         self.banner.show_message(
             "info",
             "Cleaning image…",
-            "Writing a private temporary copy and validating it before replacing the output.",
+            "Writing a private temporary copy and validating it before replacing the output. "
+            "A single clean is one atomic write, so it cannot be cancelled part-way; the "
+            "original is never touched and the window stays responsive.",
         )
 
         def work(progress, _file_progress):
@@ -753,7 +918,7 @@ class CleanerPage(BasePage):
                 categories=categories,
                 overwrite=True,
                 profile=profile_key,
-                scan_mode="standard",
+                scan_mode=self._scan_mode(),
                 progress=progress,
             )
 
@@ -808,6 +973,7 @@ class CleanerPage(BasePage):
     # ------------------------------------------------------------------
     def _render_result(self, outcome) -> None:
         clear_layout(self.result_body)
+        self._result_stale = False
         self.result_card.setVisible(True)
         self._sync_view()
         removal = outcome.removal
@@ -849,7 +1015,10 @@ class CleanerPage(BasePage):
         ]
         for row_index, (key, value) in enumerate(rows):
             grid.addWidget(label(key, "muted"), row_index, 0)
-            grid.addWidget(label(value, "mono", wrap=True), row_index, 1)
+            if key == "Output":
+                grid.addWidget(PathValue(value), row_index, 1)
+            else:
+                grid.addWidget(label(value, "mono", wrap=True), row_index, 1)
         grid.setColumnStretch(1, 1)
         self.result_body.addLayout(grid)
 
@@ -934,13 +1103,63 @@ class CleanerPage(BasePage):
                 )
 
         action_row = QHBoxLayout()
-        action_row.addStretch(1)
+        action_row.setSpacing(8)
+        action_row.addWidget(label("Next", "muted"), 0)
+        verify_button = themed_button(
+            "Verify output", "verify", role="onPrimary", size=15, variant="primary",
+            tooltip="Open Verification with this output and compare it to the original",
+        )
+        verify_button.setAccessibleName("Verify output against the original")
+        verify_button.clicked.connect(
+            lambda: self._next_verify(str(removal.output_path), str(removal.input_path))
+        )
+        report_button = themed_button(
+            "Create report", "reports", role="text", size=15, variant="secondary",
+            tooltip="Open Reports with this source and cleaned output",
+        )
+        report_button.setAccessibleName("Create a report for this output")
+        report_button.clicked.connect(
+            lambda: self._next_report(str(removal.input_path), str(removal.output_path))
+        )
+        another_button = themed_button(
+            "Clean another image", "image", role="muted", size=15, variant="ghost"
+        )
+        another_button.setAccessibleName("Clean another image")
+        another_button.clicked.connect(self._next_clean_another)
         open_button = themed_button(
-            "Open output folder", "folder", role="muted", size=16, variant="ghost"
+            "Open output folder", "folder", role="muted", size=15, variant="ghost"
         )
         open_button.setEnabled(Path(removal.output_path).exists())
         open_button.clicked.connect(
             lambda: open_in_file_manager(removal.output_path)
         )
-        action_row.addWidget(open_button)
+        for widget in (verify_button, report_button, another_button, open_button):
+            action_row.addWidget(widget)
+        action_row.addStretch(1)
         self.result_body.addLayout(action_row)
+
+    # ------------------------------------------------------------------
+    def _navigate_to(self, key: str):
+        win = self.window()
+        if win is None or not hasattr(win, "navigate"):
+            return None
+        win.navigate(key)
+        return getattr(win, "pages", {}).get(key)
+
+    def _next_verify(self, cleaned: str, original: str) -> None:
+        page = self._navigate_to("verification")
+        if page is not None and hasattr(page, "load_file"):
+            page.load_file(cleaned, original)
+
+    def _next_report(self, original: str, cleaned: str) -> None:
+        page = self._navigate_to("reports")
+        if page is not None and hasattr(page, "load_cleaned"):
+            page.load_cleaned(original, cleaned)
+
+    def _next_clean_another(self) -> None:
+        # Clear the previous source/plan/results so the next image starts fresh;
+        # `_on_source_paths_changed` handles the empty-list reset path.
+        self._invalidate_result()
+        self.selector.clear()
+        self.banner.setVisible(False)
+        self._update_buttons()

@@ -56,7 +56,7 @@ def test_scanner_multiple_files_and_result_selector(
     assert page._current_index == 1
 
 
-def test_scanner_results_are_invalidated_when_mode_changes(
+def test_scanner_keeps_results_but_marks_stale_when_mode_changes(
     window, qapp, jpeg_with_gps_and_date: Path
 ) -> None:
     page = _run_scan(window, qapp, [jpeg_with_gps_and_date])
@@ -65,11 +65,18 @@ def test_scanner_results_are_invalidated_when_mode_changes(
     page.mode_combo.setCurrentIndex(1)
     process_events(qapp)
 
-    assert page.results == []
-    assert page.stack.currentIndex() == 0
-    assert page.result_combo.isVisible() is False
-    assert page.showing_label.isVisible() is False
-    assert page.banner.title_label.text() == "Previous scan results cleared"
+    # H7: option changes keep the previous results visible but label them as stale.
+    assert page.results
+    assert page.stack.currentIndex() == 1
+    assert page._results_stale is True
+    assert page.banner.title_label.text() == "Results from previous settings"
+    assert page.banner.action_button.isVisible() is True
+
+    # A new scan refreshes the results and clears the stale marker.
+    page.start_scan()
+    wait_until_idle(window.controller)
+    process_events(qapp)
+    assert page._results_stale is False
 
 
 def test_scanner_clears_results_when_selection_is_cleared(

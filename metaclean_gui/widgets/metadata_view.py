@@ -58,6 +58,38 @@ from metaclean_gui.util import (
 from metaclean_gui.widgets.cards import Badge, Card
 from metaclean_gui.workers import TaskRunner
 
+
+class ShrinkableLabel(QLabel):
+    """A wrapping label whose minimum width never pins the parent layout.
+
+    A ``QLabel`` with ``wordWrap`` still reports its *longest unbreakable token*
+    as ``minimumSizeHint`` width.  For values such as a full file path that
+    token can be very wide (observed: 744 px on Windows), forcing the whole
+    page wider than the window.  This label keeps the wrapped height but
+    exposes a tiny minimum width so the layout can shrink and the text wraps
+    (or, when it truly cannot wrap, the surrounding scroll area handles it).
+    """
+
+    def minimumSizeHint(self):  # type: ignore[override]
+        hint = super().minimumSizeHint()
+        hint.setWidth(min(hint.width(), 1))
+        return hint
+
+    def sizeHint(self):  # type: ignore[override]
+        hint = super().sizeHint()
+        # Only clamp width; height from the wrapped text is preserved.
+        hint.setWidth(min(hint.width(), 320))
+        return hint
+
+
+def shrinkable_label(text: str = "", object_name: str | None = None) -> ShrinkableLabel:
+    control = ShrinkableLabel(text)
+    if object_name:
+        control.setObjectName(object_name)
+    control.setTextFormat(Qt.TextFormat.PlainText)
+    control.setWordWrap(True)
+    return control
+
 SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFORMATIONAL": 4, "—": 5}
 
 
@@ -288,9 +320,13 @@ class FindingRow(QFrame):
         self.badge = Badge(item.risk_level.value.title(), item.risk_level.value)
         header_layout.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
         self.field_label = label(item.tag_name, "findingField")
+        # ``Ignored`` lets the label shrink below its content hint so a long,
+        # unbreakable tag name cannot pin the whole page's minimum width
+        # (observed on Windows: page min-width jumped to ~1238 px).
         self.field_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        self.field_label.setMinimumWidth(0)
         self.field_label.setToolTip(
             f"Tag: {item.tag_name}\nCategory: {category_label(item.category)}"
         )
@@ -313,8 +349,9 @@ class FindingRow(QFrame):
         value_row.setSpacing(8)
         self.value_label = label("", "findingValue", wrap=True)
         self.value_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        self.value_label.setMinimumWidth(0)
         value_row.addWidget(self.value_label, 1)
         self.copy_value_button = QPushButton()
         self.copy_value_button.setObjectName("iconButton")
@@ -369,10 +406,20 @@ class FindingRow(QFrame):
             key_label.setAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
             )
-            value_label = label(value, "findingDetailValue", wrap=True)
+            value_label = shrinkable_label(value, "findingDetailValue")
             value_label.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
+            # A wrapping label still reports its longest unbreakable token as
+            # its minimum width, which can pin the whole page to a very wide
+            # minimum (observed on Windows: 1238 px).  Let the label shrink and
+            # give the value column room to expand so long text wraps and the
+            # detail grid never forces a horizontal minimum.
+            value_label.setWordWrap(True)
+            value_label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            value_label.setMinimumWidth(0)
             self.detail_grid.addWidget(key_label, row, 0, Qt.AlignmentFlag.AlignTop)
             self.detail_grid.addWidget(value_label, row, 1, Qt.AlignmentFlag.AlignTop)
             self._detail_values[key] = value_label
@@ -543,6 +590,18 @@ class SensitiveFindingsCard(Card):
         self.findings_scroll.setVisible(False)
         self.body.addWidget(self.findings_scroll)
 
+        # M14: the list is collapsed inside a bounded inner scroll by default;
+        # "Show all" expands it inline so the user is never fighting two
+        # scrollbars.  The alternative is a single page scroll.
+        self.show_all_button = themed_button(
+            "Show all findings", "chevron-down", role="text", size=14, variant="ghost"
+        )
+        self.show_all_button.setAccessibleName("Show all sensitive findings")
+        self.show_all_button.setVisible(False)
+        self.show_all_button.clicked.connect(self._toggle_show_all)
+        self._show_all = False
+        self.body.addWidget(self.show_all_button, 0, Qt.AlignmentFlag.AlignLeft)
+
         self.note = label(
             "Risk classification is a documented heuristic indicator. It helps prioritize review; it is not a probability or a scientifically validated security measurement.",
             "faint",
@@ -565,6 +624,9 @@ class SensitiveFindingsCard(Card):
                 widget.deleteLater()
         self.finding_rows.clear()
         self._selected_index = -1
+        self._show_all = False
+        if hasattr(self, "show_all_button"):
+            self.show_all_button.setVisible(False)
 
     def _select_row(self, index: int) -> None:
         self._selected_index = index
@@ -647,11 +709,34 @@ class SensitiveFindingsCard(Card):
             self.finding_rows.append(row)
         self.findings_layout.addStretch(1)
         self.findings_scroll.setVisible(True)
-        self.findings_scroll.setMinimumHeight(
-            min(420, max(120, len(self._rows) * 66))
-        )
+        self._apply_findings_height()
         self.copy_button.setEnabled(True)
         self._select_row(0)
+
+    def _apply_findings_height(self) -> None:
+        """Bounded scroll when collapsed, full inline height when expanded."""
+        content_height = max(120, len(self._rows) * 66)
+        if self._show_all:
+            self.findings_scroll.setMinimumHeight(content_height)
+            self.findings_scroll.setMaximumHeight(content_height + 8)
+            self.findings_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            )
+        else:
+            self.findings_scroll.setMinimumHeight(min(420, content_height))
+            self.findings_scroll.setMaximumHeight(420)
+            self.findings_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            )
+        # Only offer the expander when the list actually overflows the bound.
+        self.show_all_button.setVisible(len(self._rows) * 66 > 420)
+        self.show_all_button.setText(
+            "Show fewer findings" if self._show_all else "Show all findings"
+        )
+
+    def _toggle_show_all(self) -> None:
+        self._show_all = not self._show_all
+        self._apply_findings_height()
 
     def set_navigate_cleaner(self, callback) -> None:
         self._navigate_cleaner = callback
@@ -733,6 +818,7 @@ class GPSCard(Card):
         summary_layout.setHorizontalSpacing(18)
         summary_layout.setVerticalSpacing(4)
         self._compact_layout = summary_layout
+        summary_layout.setColumnStretch(1, 1)
         self.compact_rows: Dict[str, QLabel] = {}
         self.summary_container.setVisible(False)
         self.body.addWidget(self.summary_container)
@@ -744,6 +830,7 @@ class GPSCard(Card):
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(12)
         self.grid.setVerticalSpacing(6)
+        self.grid.setColumnStretch(1, 1)
         details_layout.addLayout(self.grid)
         self._rows: Dict[str, QLabel] = {}
         self._gps = None
@@ -790,7 +877,11 @@ class GPSCard(Card):
     def _set_compact_row(self, row: int, key: str, value: str) -> None:
         if key not in self.compact_rows:
             key_label = label(key, "muted")
-            value_label = label(value, "mono", wrap=True)
+            value_label = shrinkable_label(value, "mono")
+            value_label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            value_label.setMinimumWidth(0)
             value_label.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
@@ -829,7 +920,11 @@ class GPSCard(Card):
     def _set_row(self, row: int, key: str, value: str) -> None:
         if key not in self._rows:
             k = label(key, "muted")
-            v = label(value, "mono", wrap=True)
+            v = shrinkable_label(value, "mono")
+            v.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            v.setMinimumWidth(0)
             v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.grid.addWidget(k, row, 0)
             self.grid.addWidget(v, row, 1)
@@ -977,9 +1072,15 @@ class GPSCard(Card):
             self.warning.setVisible(True)
             self.count_badge.set_badge("GPS detected", "CRITICAL")
             self.count_badge.setVisible(True)
-            self._set_compact_row(0, "Latitude", f"{gps.latitude:.6f}")
-            self._set_compact_row(1, "Longitude", f"{gps.longitude:.6f}")
-            compact_row = 2
+            # L12: one unambiguous default. Decimal degrees with hemisphere
+            # (e.g. "37.775  N, 122.416  W"); raw DMS values live in details.
+            default_coords = gps.formatted or (
+                f"{abs(gps.latitude):.6f}° {'N' if gps.latitude >= 0 else 'S'}, "
+                f"{abs(gps.longitude):.6f}° {'E' if gps.longitude >= 0 else 'W'}"
+            )
+            self._clear_compact()
+            self._set_compact_row(0, "Coordinates", default_coords)
+            compact_row = 1
             if gps.altitude or getattr(gps, "altitude_raw", ""):
                 self._set_compact_row(
                     compact_row, "Altitude", str(gps.altitude or gps.altitude_raw)
@@ -1377,11 +1478,15 @@ class PropertyRowWidget(QWidget):
         self.label_label.setToolTip(self._provenance())
         layout.addWidget(self.label_label, 0, Qt.AlignmentFlag.AlignTop)
 
-        self.value_label = label("", "mono", wrap=True)
+        self.value_label = shrinkable_label("", "mono")
         self.value_label.setWordWrap(True)
+        # ``Ignored`` lets a long unbreakable value (a temp path, a data URI)
+        # shrink and wrap instead of pinning the card's minimum width, which
+        # would force the scanner page wider than the window on Windows.
         self.value_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        self.value_label.setMinimumWidth(0)
         self.value_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )

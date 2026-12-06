@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 NOMINATIM_ENDPOINT = "https://nominatim.openstreetmap.org/reverse"
-USER_AGENT = "MetaClean/2.0.3 (local metadata privacy application; reverse geocoding opt-in)"
+USER_AGENT = "MetaClean/2.0.4 (local metadata privacy application; reverse geocoding opt-in)"
 REQUEST_TIMEOUT_SECONDS = 8.0
 _MIN_INTERVAL_SECONDS = 1.1
 

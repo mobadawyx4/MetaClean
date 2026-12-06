@@ -66,14 +66,27 @@ class FileIdentity:
         return stat.S_ISREG(self.mode)
 
     def is_same_entry(self, other: Optional["FileIdentity"]) -> bool:
-        """True when both snapshots describe the same, unchanged directory entry."""
+        """True when both snapshots describe the same, unchanged directory entry.
+
+        On POSIX, ``ctime`` is the inode change time, so comparing it detects an
+        inode recycled after the original entry was removed (common on tmpfs).
+        On Windows, ``st_ctime`` is the *creation* time and ``os.lstat`` vs
+        ``os.fstat`` can report slightly different values for the same file
+        (CPython issue #157671), while ``st_ino``/``st_dev`` are only an
+        approximation.  Requiring an exact ctime match there would raise a
+        false "file changed" security error on a perfectly valid file, so the
+        identity falls back to ``(device, inode)``.  When either identifier is
+        zero (filesystems without stable file IDs) the entry cannot be trusted
+        as "same", so it reports False rather than silently accepting it.
+        """
         if other is None:
             return False
-        return (
-            self.device == other.device
-            and self.inode == other.inode
-            and self.ctime_ns == other.ctime_ns
-        )
+        if self.device != other.device or self.inode != other.inode:
+            return False
+        if os.name == "nt":
+            # File-ID based identity only; zero IDs are not reliable.
+            return self.inode != 0 and self.device != 0
+        return self.ctime_ns == other.ctime_ns
 
 
 # ``O_NOFOLLOW`` is POSIX.  Windows has no equivalent, so the policy degrades

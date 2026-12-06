@@ -11,7 +11,7 @@ from metaclean_gui.labels import human_bytes
 from metaclean_gui.metadata_sections import _FILE_TAG_NAMES, _normalise
 from metaclean_gui.widgets.metadata_view import MetadataValueDialog
 
-from .helpers import process_events, wait_until_idle
+from .helpers import process_events, wait_for, wait_until_idle
 
 
 def _scan(window, qapp, path: Path):
@@ -53,7 +53,7 @@ def test_sections_are_present_and_use_actual_file_facts(
     values = {row.prop.label: row.prop.value for row in file_card._rows}
     scan = page.results[0]
     assert values["File Name"] == jpeg_with_category_metadata.name
-    assert values["File Path"] == str(jpeg_with_category_metadata)
+    assert Path(values["File Path"]).resolve() == jpeg_with_category_metadata.resolve()
     assert values["File Format"] == scan.validation.format_name
     assert values["File Size"] == human_bytes(scan.validation.file_size)
     width, height = scan.validation.dimensions
@@ -84,9 +84,13 @@ def test_rows_are_aligned_wrapped_and_never_empty(
     for row in card._rows:
         assert row.prop.value.strip()
         assert row.value_label.wordWrap() is True
-        assert (
-            row.value_label.sizePolicy().horizontalPolicy()
-            == QSizePolicy.Policy.Expanding
+        # The value column must occupy the available width and wrap.  ``Ignored``
+        # is used on Windows-metric layouts so a long unbreakable value (e.g. a
+        # temp path) cannot pin the page's minimum width; both policies fill the
+        # row, so either is acceptable here.
+        assert row.value_label.sizePolicy().horizontalPolicy() in (
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
         )
         assert row.value_label.geometry().x() > row.label_label.geometry().x()
 
@@ -255,7 +259,14 @@ def test_responsive_resize_and_both_themes(
 
     for width in (1080, 1500):
         window.resize(width, 820)
-        process_events(qapp)
+        # Windows delivers the resize/layout over real event-loop turns.
+        wait_for(lambda: panel.technical_section.width() <= window.width(), 5000)
+        panel.set_technical_visible(True)
+        wait_for(lambda: panel.technical_section.isVisible(), 5000)
+        wait_for(lambda: panel.technical_section.width() <= window.width(), 5000)
+        # Compare against the actual window width: Qt may refuse to shrink below
+        # its real minimum size, and the meaningful invariant is that no child
+        # is wider than the window it lives in (no horizontal overflow).
         assert panel.technical_section.width() <= window.width()
         assert file_card.isVisible() is True
         assert all(row.value_label.wordWrap() for row in file_card._rows)

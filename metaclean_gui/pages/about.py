@@ -56,7 +56,7 @@ class AboutPage(BasePage):
             "Explains privacy exposure with a documented five-level heuristic score.",
             "Sanitizes a private temporary copy, validates it, then replaces only the output atomically.",
             "Re-opens and independently re-scans the output instead of trusting an exit code.",
-            "Exports redacted JSON, CSV and HTML reports through the existing backend.",
+            "Exports redacted JSON, CSV and HTML reports using the same engine as the command-line tool.",
         ):
             scope.body.addWidget(label(f"• {text}", "muted", wrap=True))
         self.add(scope)
@@ -66,8 +66,8 @@ class AboutPage(BasePage):
         for text in (
             "No automatic network access, no telemetry and no execution of metadata values. Optional reverse geocoding is off by default and always requires explicit confirmation.",
             "Symbolic links and same-file aliases are refused; outputs use argument-list ExifTool calls.",
-            "Reports are allowlist-redacted by default; CSV formula injection and HTML injection are neutralised.",
-            "The desktop GUI calls the same backend modules as the CLI. It does not reimplement security controls.",
+            "Reports are redacted by default, keeping only a safe set of fields, and are protected against CSV and HTML injection.",
+            "The desktop app uses the same proven security engine as the command-line tool rather than a separate implementation.",
         ):
             security.body.addWidget(label(f"• {text}", "muted", wrap=True))
         self.add(security)
@@ -77,7 +77,7 @@ class AboutPage(BasePage):
         for text in (
             "Metadata on supported image structures only. Steganography and visible pixel content are out of scope.",
             "Privacy scores are explanatory heuristics, not a validated scientific risk metric.",
-            "The Pillow fallback cannot fully inspect IPTC, XMP or MakerNotes; verification fails closed.",
+            "Without ExifTool, some IPTC, XMP and MakerNotes fields cannot be inspected; MetaClean then reports the output as not verified rather than assuming it is clean.",
             "VERIFIED CLEAN does not mean the visible image is safe to publish.",
             "ExifTool support for exotic vendor MakerNotes varies by camera model.",
         ):

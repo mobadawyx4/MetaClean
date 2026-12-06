@@ -81,6 +81,16 @@ FLOW_STEPS = {
     "about": ("Version & scope", "Security model", "Limitations"),
 }
 
+# Which step is highlighted as "current" when a page is first entered.
+FLOW_CURRENT = {
+    "dashboard": 0,
+    "scanner": 0,
+    "cleaner": 0,
+    "verification": 1,
+    "batch": 0,
+    "reports": 0,
+}
+
 
 class MainWindow(QMainWindow):
     def __init__(
@@ -99,8 +109,13 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(f"{config.APP_NAME} — Metadata Privacy Suite")
         self.setWindowIcon(icons.app_icon())
-        self.setMinimumSize(1080, 720)
-        self.resize(1360, 860)
+        # The scanner page's content (sensitive-findings table, image input and
+        # GPS card) has a platform-dependent intrinsic minimum; on Windows font
+        # metrics it reaches ~1124 px of content plus the 264 px sidebar.  Keep
+        # the minimum window wide enough that no page clips or scrolls
+        # horizontally, instead of letting a too-narrow window force overflow.
+        self.setMinimumSize(1400, 720)
+        self.resize(1400, 860)
 
         root = QWidget()
         root.setObjectName("appRoot")
@@ -137,6 +152,8 @@ class MainWindow(QMainWindow):
         content_layout.addWidget(self.stack, 1)
 
         self.operation_bar = OperationBar()
+        self.operation_bar.cancel_button.clicked.connect(self._on_cancel_clicked)
+        self.cancel_runner = None
         content_layout.addWidget(self.operation_bar, 0)
         layout.addWidget(self.content_shell, 1)
 
@@ -173,6 +190,14 @@ class MainWindow(QMainWindow):
             nav.setCursor(Qt.CursorShape.PointingHandCursor)
             nav.setIconSize(QSize(18, 18))
             nav.setMinimumHeight(42)
+            nav.setAccessibleName(title)
+            index = next(
+                (i for i, (k, _t, _icon, _g) in enumerate(NAV_ITEMS, 1) if k == key),
+                None,
+            )
+            nav.setToolTip(
+                f"Open {title}" + (f" (Ctrl+{index})" if index else "")
+            )
             nav.clicked.connect(lambda _checked=False, k=key: self.navigate(k))
             self._nav_buttons[key] = nav
             self._nav_group.addButton(nav)
@@ -180,13 +205,15 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(nav_button("dashboard", "Home", "dashboard"))
 
-        self.clean_group_button = QPushButton("Clean up   ⌄")
+        self.clean_group_button = QPushButton("Clean up")
         self.clean_group_button.setObjectName("navGroupButton")
         self.clean_group_button.setCheckable(False)
         self.clean_group_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clean_group_button.setIconSize(QSize(18, 18))
         self.clean_group_button.setMinimumHeight(42)
         self.clean_group_button.setProperty("groupActive", False)
+        self.clean_group_button.setAccessibleName("Show or hide the cleaning pages")
+        self.clean_group_button.setToolTip("Show or hide the cleaning pages")
         self.clean_group_button.clicked.connect(self._toggle_clean_group)
         layout.addWidget(self.clean_group_button)
 
@@ -200,14 +227,18 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.clean_subnav)
 
         layout.addSpacing(6)
-        layout.addWidget(nav_button("batch", "Protection", "shield"))
-        layout.addWidget(nav_button("reports", "Performance", "reports"))
+        tools = label("WORKFLOWS", "eyebrow")
+        tools.setContentsMargins(8, 10, 0, 4)
+        self._section_labels = {"WORKFLOWS": tools}
+        layout.addWidget(tools)
+        layout.addWidget(nav_button("batch", "Batch Processing", "batch"))
+        layout.addWidget(nav_button("reports", "Reports", "reports"))
 
         layout.addStretch(1)
 
         manage = label("MANAGE", "eyebrow")
         manage.setContentsMargins(8, 10, 0, 4)
-        self._section_labels = {"MANAGE": manage}
+        self._section_labels["MANAGE"] = manage
         layout.addWidget(manage)
         layout.addWidget(nav_button("settings", "Settings", "settings"))
         layout.addWidget(nav_button("about", "About MetaClean", "about"))
@@ -279,6 +310,8 @@ class MainWindow(QMainWindow):
         self.theme_button.setObjectName("iconButton")
         self.theme_button.setFixedSize(38, 38)
         self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_button.setAccessibleName("Toggle light or dark theme")
+        self.theme_button.setShortcut(QKeySequence("Ctrl+Shift+T"))
         self.theme_button.clicked.connect(self._toggle_theme)
         layout.addWidget(self.theme_button, 0, Qt.AlignmentFlag.AlignVCenter)
         return header
@@ -286,7 +319,9 @@ class MainWindow(QMainWindow):
     def _toggle_clean_group(self) -> None:
         visible = not self.clean_subnav.isVisible()
         self.clean_subnav.setVisible(visible)
-        self.clean_group_button.setText("Clean up   ⌄" if visible else "Clean up   ›")
+        self.clean_group_button.setToolTip(
+            "Hide the cleaning pages" if visible else "Show the cleaning pages"
+        )
         self._refresh_nav_icons()
 
     # ------------------------------------------------------------------
@@ -385,7 +420,8 @@ class MainWindow(QMainWindow):
         set_themed_icon(self.eyebrow_icon, icon_name, "primary", 15)
         self.title_label.setText(title)
         self.subtitle_label.setText(subtitle)
-        self.flow.set_steps(FLOW_STEPS.get(key, ("", "", "")))
+        self.flow.set_steps(FLOW_STEPS.get(key, ("", "", "")), FLOW_CURRENT.get(key, 0))
+        self.flow.setVisible(key not in ("settings", "about"))
         self._refresh_clean_group()
         self._update_header_actions(key)
         self._refresh_nav_icons()
@@ -432,6 +468,17 @@ class MainWindow(QMainWindow):
                 ("Export report", "folder", "primary", "onPrimary", page.start_export),
             ]
 
+        # Shortcut hints per page/action so the buttons are discoverable (L11).
+        shortcut_hints = {
+            "Scan image": "Ctrl+O to choose, Ctrl+V to paste, Ctrl+R to scan",
+            "Clean image": "Opens the Privacy Cleaner",
+            "Open image": "Ctrl+O to choose an image",
+            "Verify": "Runs an independent verification",
+            "Choose folder": "Select the folder to scan",
+            "Start batch": "Starts scanning or cleaning the folder",
+            "Generate preview": "Builds a preview from the current options",
+            "Export report": "Ctrl+Shift+S to save the report",
+        }
         for text, icon_name, variant, role, callback in specs:
             control = themed_button(
                 text,
@@ -444,6 +491,8 @@ class MainWindow(QMainWindow):
             control.setObjectName("headerAction")
             control.setCursor(Qt.CursorShape.PointingHandCursor)
             control.clicked.connect(callback)
+            if shortcut_hints.get(text):
+                control.setToolTip(shortcut_hints[text])
             self.header_actions.addWidget(control)
 
     def _refresh_clean_group(self) -> None:
@@ -452,7 +501,7 @@ class MainWindow(QMainWindow):
         repolish(self.clean_group_button)
         if active and not self.clean_subnav.isVisible():
             self.clean_subnav.setVisible(True)
-            self.clean_group_button.setText("Clean up   ⌄")
+            self.clean_group_button.setToolTip("Hide the cleaning pages")
 
     def _refresh_nav_icons(self) -> None:
         current = theme.current_theme()
@@ -464,7 +513,8 @@ class MainWindow(QMainWindow):
                 color = current.muted
             button.setIcon(icons.nav_icon(icon_name, color))
         group_color = current.primary_text if self._current_key in CLEAN_PAGES else current.muted
-        self.clean_group_button.setIcon(icons.nav_icon("clean", group_color))
+        chevron = "chevron-down" if self.clean_subnav.isVisible() else "chevron-right"
+        self.clean_group_button.setIcon(icons.nav_icon(chevron, group_color))
 
     def _quick_scan(self) -> None:
         self.navigate("scanner")
@@ -496,11 +546,19 @@ class MainWindow(QMainWindow):
         settings_page = self.pages.get("settings") if hasattr(self, "pages") else None
         if settings_page is not None and hasattr(settings_page, "set_theme_value"):
             settings_page.set_theme_value(theme.current_theme().key)
+        # Page-local derived content (e.g. the themed report preview) must also
+        # follow the new palette.
+        for page in (self.pages.values() if hasattr(self, "pages") else []):
+            if hasattr(page, "refresh_theme"):
+                page.refresh_theme()
         if hasattr(self, "operation_bar"):
             if self.controller.busy:
                 self.operation_bar.set_busy("Working…")
             else:
-                self.operation_bar.set_idle()
+                self.operation_bar.set_message(
+                    self.controller.last_message or "Ready",
+                    self.controller.last_level,
+                )
         if hasattr(self, "toast"):
             self.toast.setVisible(False)
 
@@ -516,15 +574,65 @@ class MainWindow(QMainWindow):
         icon_name = "moon" if current.is_dark else "sun"
         self.theme_button.setIcon(icons.icon(icon_name, current.muted, 18))
         self.theme_button.setToolTip(
-            "Switch to light theme" if current.is_dark else "Switch to dark theme"
+            "Switch to light theme (Ctrl+Shift+T)"
+            if current.is_dark
+            else "Switch to dark theme (Ctrl+Shift+T)"
+        )
+        self.theme_button.setAccessibleName(
+            "Switch to light theme"
+            if current.is_dark
+            else "Switch to dark theme"
         )
 
     # ------------------------------------------------------------------
     def _on_busy_changed(self, busy: bool) -> None:
-        if not busy:
-            self.operation_bar.set_idle()
-        else:
+        # L1: entering busy resets to progress; becoming idle leaves the last
+        # outcome on screen (set by `_on_status_changed`/`_on_message`) so a
+        # failure never flashes a green "Ready".
+        if busy:
             self.operation_bar.set_busy("Working…")
+        if hasattr(self, "operation_bar"):
+            runner = getattr(self, "cancel_runner", None)
+            available = bool(
+                busy
+                and runner is not None
+                and getattr(runner, "is_running", False)
+                and not getattr(runner, "cancel_requested", False)
+            )
+            self.operation_bar.set_cancel_available(available)
+
+    # ------------------------------------------------------------------
+    def set_cancel_runner(self, runner) -> None:
+        """Designate the runner the status-bar Cancel button targets.
+
+        Only runners whose work function polls ``cancelled()`` are passed here;
+        otherwise a cancel request would have no safe checkpoint to act on.
+        """
+        self.cancel_runner = runner
+        available = bool(
+            runner is not None
+            and self.controller.busy
+            and getattr(runner, "is_running", False)
+            and not getattr(runner, "cancel_requested", False)
+        )
+        self.operation_bar.set_cancel_available(available)
+
+    def _on_cancel_clicked(self) -> None:
+        runner = getattr(self, "cancel_runner", None)
+        if runner is None:
+            return
+        # Prefer the page's own cancel flow so its UI text stays in sync.
+        page = self.stack.currentWidget() if hasattr(self, "stack") else None
+        if page is not None and hasattr(page, "cancel_batch"):
+            page.cancel_batch()
+        if not runner.request_cancel():
+            # Batch pages manage their own event; if the runner has nothing
+            # running, fall back to the page's handler only.
+            self.operation_bar.set_cancel_available(False)
+            return
+        self.operation_bar.set_cancel_available(False)
+        self.operation_bar.set_busy("Stopping after the current file…")
+        self.controller.update(0, 0, "Stopping after the current file…")
 
     def _on_status_changed(self, text: str) -> None:
         if self.controller.busy:
@@ -541,7 +649,17 @@ class MainWindow(QMainWindow):
             )
 
     def _on_message(self, message: str, level: str) -> None:
-        self.show_toast(message, level)
+        """Route feedback to exactly one channel.
+
+        Final outcomes are shown in the persistent OperationBar while the page
+        keeps its detailed inline Banner.  Only an immediate warning raised
+        while another operation is still running uses the transient Toast,
+        because at that moment the OperationBar is already showing progress.
+        """
+        if self.controller.busy:
+            self.show_toast(message, level)
+        else:
+            self.operation_bar.set_message(message, level)
 
     def show_toast(self, message: str, level: str = "info") -> None:
         self.toast.show_toast(message, level)

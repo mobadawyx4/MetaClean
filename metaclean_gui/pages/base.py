@@ -48,5 +48,25 @@ class BasePage(QWidget):
     def on_show(self) -> None:
         """Called when the page becomes visible."""
 
+    def _wire_dialog_dirs(self) -> None:
+        """Let every path selector reopen in the last-used folder (L6)."""
+        settings = getattr(self, "settings", None)
+        if settings is None:
+            return
+        from metaclean_gui.widgets.file_selector import PathSelector
+
+        for selector in self.findChildren(PathSelector):
+            selector.settings = settings
+        from metaclean_gui.widgets.image_input import ImageInput
+
+        def remember(selected: str) -> str:
+            if selected:
+                settings.set_last_directory(selected)
+                return ""
+            return settings.last_directory()
+
+        for image_input in self.findChildren(ImageInput):
+            image_input._remember_dir = remember
+
     def set_content_margins(self, left: int, top: int, right: int, bottom: int) -> None:
         self.content.setContentsMargins(left, top, right, bottom)

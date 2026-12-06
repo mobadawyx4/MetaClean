@@ -38,8 +38,6 @@ class DashboardPage(BasePage):
         self._quick_scan = quick_scan
         self._quick_clean = quick_clean
 
-        self.add(self._build_summary())
-
         stats = QGridLayout()
         stats.setContentsMargins(0, 0, 0, 0)
         stats.setHorizontalSpacing(14)
@@ -63,6 +61,13 @@ class DashboardPage(BasePage):
         for index in range(4):
             stats.setColumnStretch(index, 1)
         self.add_layout(stats)
+
+        # Backward-compatible aliases used by existing callers and tests.  The
+        # stat cards above are the single source of truth, so the same labels
+        # are reused instead of duplicating the numbers in a second summary.
+        self.summary_scanned = self.scanned_card.value_label
+        self.summary_sensitive = self.sensitive_card.value_label
+        self.summary_verified = self.verified_card.value_label
 
         lower = QHBoxLayout()
         lower.setContentsMargins(0, 0, 0, 0)
@@ -105,62 +110,12 @@ class DashboardPage(BasePage):
         self.refresh()
 
     # ------------------------------------------------------------------
-    def _build_summary(self) -> Card:
-        card = Card()
-        layout = QHBoxLayout()
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(24)
-
-        left = QVBoxLayout()
-        left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(6)
-        left.addWidget(label("SESSION TOTALS", "eyebrow"))
-        value_row = QHBoxLayout()
-        value_row.setSpacing(10)
-        self.summary_scanned = label("0", "summaryValue")
-        value_row.addWidget(self.summary_scanned, 0, Qt.AlignmentFlag.AlignBottom)
-        value_row.addWidget(
-            label("images inspected", "summaryLabel"), 0, Qt.AlignmentFlag.AlignBottom
-        )
-        value_row.addStretch(1)
-        left.addLayout(value_row)
-        left.addWidget(
-            label(
-                "Current session only — nothing is recorded or sent anywhere.",
-                "summaryHint",
-            )
-        )
-        layout.addLayout(left, 1)
-
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(10)
-        sensitive_row = QHBoxLayout()
-        sensitive_row.setSpacing(18)
-        sensitive_row.addWidget(label("Sensitive findings", "summaryLabel"), 1)
-        self.summary_sensitive = label("0", "accentValue")
-        sensitive_row.addWidget(self.summary_sensitive, 0)
-        right.addLayout(sensitive_row)
-        verified_row = QHBoxLayout()
-        verified_row.setSpacing(18)
-        verified_row.addWidget(label("Verified clean", "summaryLabel"), 1)
-        self.summary_verified = label("0", "successValue")
-        verified_row.addWidget(self.summary_verified, 0)
-        right.addLayout(verified_row)
-        layout.addLayout(right, 0)
-        card.add_layout(layout)
-        return card
-
-    # ------------------------------------------------------------------
     def refresh(self) -> None:
         snapshot = self.session.snapshot()
         self.scanned_card.set_value(snapshot["scanned"])
         self.sensitive_card.set_value(snapshot["sensitive_findings"])
         self.cleaned_card.set_value(snapshot["cleaned"])
         self.verified_card.set_value(snapshot["verified_clean"])
-        self.summary_scanned.setText(str(snapshot["scanned"]))
-        self.summary_sensitive.setText(str(snapshot["sensitive_findings"]))
-        self.summary_verified.setText(str(snapshot["verified_clean"]))
 
         clear_layout(self.recent_container)
         recent = self.session.recent

@@ -32,7 +32,7 @@ def test_manual_path_enter_loads_and_scans(window, qapp, jpeg_with_gps_and_date:
     wait_until_idle(window.controller)
     process_events(qapp)
     assert len(page.results) == 1
-    assert page.results[0].file_path == jpeg_with_gps_and_date
+    assert page.results[0].file_path.resolve() == jpeg_with_gps_and_date.resolve()
     assert page.stack.currentIndex() == 1
     assert page.path_edit.text() == str(jpeg_with_gps_and_date)
 
@@ -77,7 +77,7 @@ def test_open_dialog_loads_and_auto_scans(window, qapp, monkeypatch, clean_jpeg:
     wait_until_idle(window.controller)
     process_events(qapp)
     assert len(page.results) == 1
-    assert page.results[0].file_path == clean_jpeg
+    assert page.results[0].file_path.resolve() == clean_jpeg.resolve()
 
 
 def test_loading_second_image_clears_previous_results(window, qapp, jpeg_with_gps_and_date: Path, clean_jpeg: Path) -> None:
@@ -241,17 +241,18 @@ def test_dashboard_sensitive_findings_are_real(window, qapp, jpeg_with_gps_and_d
     assert window.pages["dashboard"].sensitive_card.value_label.text() == str(report.sensitive_count)
 
 
-def test_cleaner_source_sensitive_scan_is_explicit(window, qapp, jpeg_with_gps_and_date: Path) -> None:
+def test_cleaner_source_analysis_is_automatic(window, qapp, jpeg_with_gps_and_date: Path) -> None:
     window.navigate("cleaner")
     page = window.pages["cleaner"]
     page.load_file(str(jpeg_with_gps_and_date))
     process_events(qapp)
-    assert page.source_scan_button.isEnabled() is True
-    assert "not requested" in page.source_scan_label.text().lower()
-    page.source_scan_button.click()
     assert wait_for(lambda: page._source_scan_runner is None, 15000)
     process_events(qapp)
+    assert page.source_scan_button.isEnabled() is True
+    assert page.source_scan_button.text() == "Re-scan source"
+    assert "analysis complete" in page.source_scan_label.text().lower()
     assert "sensitive" in page.source_scan_label.text().lower()
+    assert page._plan is not None
 
 
 def test_ctrl_v_in_path_field_with_image_imports_image(window, qapp) -> None:

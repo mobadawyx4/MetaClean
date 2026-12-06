@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from metaclean_gui.widgets.cards import RiskSummaryCard, ScannerRiskSummaryCard
@@ -63,10 +64,12 @@ def test_report_export_is_redacted_by_default(
     text = report_path.read_text(encoding="utf-8")
     assert str(tmp_path) not in text
     assert jpeg_with_gps_and_date.name not in text
-    assert (report_path.stat().st_mode & 0o777) == 0o600
+    if os.name == "posix":
+        # POSIX enforces 0o600; Windows cannot express it through os.chmod.
+        assert (report_path.stat().st_mode & 0o777) == 0o600
 
 
-def test_report_preview_is_invalidated_when_scan_mode_changes(
+def test_report_preview_marked_stale_when_scan_mode_changes(
     window, qapp, jpeg_with_gps_and_date: Path, tmp_path: Path
 ) -> None:
     page = _preview(window, qapp, jpeg_with_gps_and_date, tmp_path / "stale.json")
@@ -75,17 +78,17 @@ def test_report_preview_is_invalidated_when_scan_mode_changes(
     page.mode_combo.setCurrentIndex(1)
     process_events(qapp)
 
-    assert page._bundle is None
-    assert page._bundle_options is None
-    assert page.export_card.isVisible() is False
+    # H7: the preview is kept, but exporting is blocked until it is regenerated.
+    assert page._bundle is not None
+    assert page._results_stale is True
     assert page.export_button.isEnabled() is False
-    assert page.banner.title_label.text() == "Report preview cleared"
+    assert page.banner.title_label.text() == "Results from previous settings"
     page.start_export()
     process_events(qapp)
     assert not (tmp_path / "stale.json").exists()
 
 
-def test_report_preview_is_invalidated_when_profile_changes(
+def test_report_preview_marked_stale_when_profile_changes(
     window, qapp, jpeg_with_gps_and_date: Path, tmp_path: Path
 ) -> None:
     page = _preview(window, qapp, jpeg_with_gps_and_date, tmp_path / "stale-profile.json")
@@ -94,8 +97,9 @@ def test_report_preview_is_invalidated_when_profile_changes(
     page.profile_combo.setCurrentIndex(page.profile_combo.findData("maximum"))
     process_events(qapp)
 
-    assert page._bundle is None
-    assert page.export_card.isVisible() is False
+    assert page._bundle is not None
+    assert page._results_stale is True
+    assert page.export_button.isEnabled() is False
 
 
 def test_report_preview_is_invalidated_when_source_changes(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl
@@ -50,7 +51,9 @@ def test_scanner_paste_image_from_clipboard(window, qapp, tmp_path: Path) -> Non
     pasted = Path(page.selector.paths()[0])
     assert pasted.exists()
     assert pasted.suffix.lower() == ".png"
-    assert pasted.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        # Windows cannot express 0o600 via os.chmod (read-only bit only).
+        assert pasted.stat().st_mode & 0o777 == 0o600
     assert page.banner.isVisible()
 
 
@@ -184,7 +187,7 @@ def test_open_in_cleaner_applies_sensitive_categories(window, qapp, jpeg_with_gp
     process_events(qapp)
     cleaner = window.pages["cleaner"]
     assert window.stack.currentWidget() is cleaner
-    assert cleaner.selector.path() == str(jpeg_with_gps_and_date)
+    assert Path(cleaner.selector.path()).resolve() == jpeg_with_gps_and_date.resolve()
     assert cleaner.profile_combo.currentData() == "custom"
     checked = [key for key, box in cleaner._custom_boxes.items() if box.isChecked()]
     assert "gps" in checked
