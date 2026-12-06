@@ -1,4 +1,4 @@
-"""TEMPORARY diagnostics: per-stack-page and per-label min widths."""
+"""TEMPORARY diagnostics: canvas min width vs viewport at 1080."""
 
 from __future__ import annotations
 
@@ -19,31 +19,34 @@ def _scan(window, qapp, image):
     return page
 
 
-def test_stack_pages(window, qapp, jpeg_with_gps_and_date) -> None:
+def test_canvas_minwidth(window, qapp, jpeg_with_gps_and_date) -> None:
     page = _scan(window, qapp, jpeg_with_gps_and_date)
     window.resize(1080, 720)
-    for _ in range(12):
+    for _ in range(15):
         process_events(qapp)
-    report = [f"=== DIAG platform={os.name} stackMinHint={page.stack.minimumSizeHint().width()} ==="]
-    for i in range(page.stack.count()):
-        w = page.stack.widget(i)
+    vp = page.scroll.viewport().width()
+    canvas = page._canvas
+    report = [
+        f"=== DIAG nt win={window.width()} page={page.width()} viewport={vp} "
+        f"canvasMinHint={canvas.minimumSizeHint().width()} canvasW={canvas.width()} "
+        f"contentMargins={page.content.contentsMargins().left()}/{page.content.contentsMargins().right()} "
+        f"hscrollMax={page.scroll.horizontalScrollBar().maximum()} ==="
+    ]
+    # Min hint contributions of each direct canvas child.
+    for child in [c for c in canvas.children() if isinstance(c, QWidget)]:
         report.append(
-            f"page[{i}] {w.metaObject().className()} minHint={w.minimumSizeHint().width()} "
-            f"w={w.width()}"
+            f"child {child.metaObject().className()} name={child.objectName()!r} "
+            f"minHint={child.minimumSizeHint().width()} w={child.width()}"
         )
-        rows = []
-        for lbl in w.findChildren(QLabel):
-            h = lbl.minimumSizeHint().width()
-            if h >= 300:
-                rows.append((h, lbl.objectName(), lbl.wordWrap(), (lbl.text() or "")[:50].replace("\n", " ")))
-        rows.sort(reverse=True)
-        for h, name, wrap, text in rows[:8]:
-            report.append(f"    label minHint={h} wrap={wrap} name={name!r} {text!r}")
-        for child in w.findChildren(QWidget):
-            if child.minimumWidth() >= 300:
-                report.append(
-                    f"    widget min={child.minimumWidth()} {child.metaObject().className()} name={child.objectName()!r}"
-                )
+    # Widest remaining labels regardless of wrap.
+    rows = []
+    for lbl in canvas.findChildren(QLabel):
+        h = lbl.minimumSizeHint().width()
+        if h >= 300:
+            rows.append((h, lbl.objectName(), lbl.wordWrap(), (lbl.text() or "")[:45].replace("\n", " ")))
+    rows.sort(reverse=True)
+    for h, name, wrap, text in rows[:10]:
+        report.append(f"  label minHint={h} wrap={wrap} name={name!r} {text!r}")
     text = "\n".join(report)
     print(text)
     pathlib.Path("layout_diagnostics.txt").write_text(text, encoding="utf-8")
