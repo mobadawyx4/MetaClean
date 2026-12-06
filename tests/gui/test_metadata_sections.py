@@ -255,9 +255,13 @@ def test_responsive_resize_and_both_themes(
 
     for width in (1080, 1500):
         window.resize(width, 820)
-        process_events(qapp)
+        # Let the resize propagate through the widget tree; Windows needs more
+        # than one event pass before child layouts reflow.
+        for _ in range(10):
+            process_events(qapp)
         panel.set_technical_visible(True)
-        process_events(qapp)
+        for _ in range(4):
+            process_events(qapp)
         # Compare against the actual window width: Qt may refuse to shrink below
         # its real minimum size, and the meaningful invariant is that no child
         # is wider than the window it lives in (no horizontal overflow).

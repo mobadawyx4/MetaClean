@@ -290,7 +290,10 @@ def test_both_themes_and_responsive_widths(
         (1080, 720),
     ):
         window.resize(width, height)
-        process_events(qapp)
+        # Let the resize propagate through the widget tree; Windows needs more
+        # than one event pass before child layouts reflow.
+        for _ in range(10):
+            process_events(qapp)
         assert page.risk_card.width() <= page.width()
         assert page.file_card.width() <= page.width()
         assert page.metadata_panel.width() <= page.width()
