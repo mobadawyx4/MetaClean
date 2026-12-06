@@ -58,6 +58,38 @@ from metaclean_gui.util import (
 from metaclean_gui.widgets.cards import Badge, Card
 from metaclean_gui.workers import TaskRunner
 
+
+class ShrinkableLabel(QLabel):
+    """A wrapping label whose minimum width never pins the parent layout.
+
+    A ``QLabel`` with ``wordWrap`` still reports its *longest unbreakable token*
+    as ``minimumSizeHint`` width.  For values such as a full file path that
+    token can be very wide (observed: 744 px on Windows), forcing the whole
+    page wider than the window.  This label keeps the wrapped height but
+    exposes a tiny minimum width so the layout can shrink and the text wraps
+    (or, when it truly cannot wrap, the surrounding scroll area handles it).
+    """
+
+    def minimumSizeHint(self):  # type: ignore[override]
+        hint = super().minimumSizeHint()
+        hint.setWidth(min(hint.width(), 1))
+        return hint
+
+    def sizeHint(self):  # type: ignore[override]
+        hint = super().sizeHint()
+        # Only clamp width; height from the wrapped text is preserved.
+        hint.setWidth(min(hint.width(), 320))
+        return hint
+
+
+def shrinkable_label(text: str = "", object_name: str | None = None) -> ShrinkableLabel:
+    control = ShrinkableLabel(text)
+    if object_name:
+        control.setObjectName(object_name)
+    control.setTextFormat(Qt.TextFormat.PlainText)
+    control.setWordWrap(True)
+    return control
+
 SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFORMATIONAL": 4, "—": 5}
 
 
@@ -374,7 +406,7 @@ class FindingRow(QFrame):
             key_label.setAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
             )
-            value_label = label(value, "findingDetailValue", wrap=True)
+            value_label = shrinkable_label(value, "findingDetailValue")
             value_label.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
@@ -845,7 +877,7 @@ class GPSCard(Card):
     def _set_compact_row(self, row: int, key: str, value: str) -> None:
         if key not in self.compact_rows:
             key_label = label(key, "muted")
-            value_label = label(value, "mono", wrap=True)
+            value_label = shrinkable_label(value, "mono")
             value_label.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
@@ -888,7 +920,7 @@ class GPSCard(Card):
     def _set_row(self, row: int, key: str, value: str) -> None:
         if key not in self._rows:
             k = label(key, "muted")
-            v = label(value, "mono", wrap=True)
+            v = shrinkable_label(value, "mono")
             v.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
@@ -1446,7 +1478,7 @@ class PropertyRowWidget(QWidget):
         self.label_label.setToolTip(self._provenance())
         layout.addWidget(self.label_label, 0, Qt.AlignmentFlag.AlignTop)
 
-        self.value_label = label("", "mono", wrap=True)
+        self.value_label = shrinkable_label("", "mono")
         self.value_label.setWordWrap(True)
         # ``Ignored`` lets a long unbreakable value (a temp path, a data URI)
         # shrink and wrap instead of pinning the card's minimum width, which
