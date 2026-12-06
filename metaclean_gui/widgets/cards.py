@@ -353,10 +353,13 @@ class EmptyState(Card):
         self._text_width = 440 if compact else 560
         self.text_label = label(message, "emptyText", wrap=True)
         self.text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.text_label.setFixedWidth(self._text_width)
+        # Use the fixed width as a maximum, not a hard width, so a narrow window
+        # can shrink the centred guidance instead of forcing horizontal overflow.
+        self.text_label.setMaximumWidth(self._text_width)
         self.text_label.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        self.text_label.setMinimumWidth(0)
         self._fit_text()
         self.body.addWidget(self.text_label, 0, Qt.AlignmentFlag.AlignHCenter)
 
@@ -376,15 +379,23 @@ class EmptyState(Card):
             self._action()
 
     def _fit_text(self) -> None:
-        """Size the wrapped message to its fixed width.
+        """Size the wrapped message to its current (capped) width.
 
         A centred wrapped label inside a vertical layout keeps its one-line
         height, which clips longer guidance, so the height is derived from the
-        width explicitly instead.
+        width explicitly instead.  The width is capped, not fixed, so a narrow
+        window shrinks the label and the height is recomputed for that width.
         """
-        height = self.text_label.heightForWidth(self._text_width)
+        width = self.text_label.width()
+        if width <= 0 or width > self._text_width:
+            width = self._text_width
+        height = self.text_label.heightForWidth(width)
         if height > 0:
             self.text_label.setFixedHeight(height)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self._fit_text()
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)

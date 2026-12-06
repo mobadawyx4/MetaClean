@@ -135,6 +135,11 @@ class ImageInput(QFrame):
             "dropHint",
             wrap=True,
         )
+        for shrinkable in (self.selection_label, self.meta_label):
+            shrinkable.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
+            shrinkable.setMinimumWidth(0)
         text_column.addWidget(self.selection_label)
         text_column.addWidget(self.meta_label)
         zone_layout.addLayout(text_column, 1)
