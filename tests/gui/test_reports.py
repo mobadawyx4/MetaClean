@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from metaclean_gui.widgets.cards import RiskSummaryCard, ScannerRiskSummaryCard
@@ -63,7 +64,9 @@ def test_report_export_is_redacted_by_default(
     text = report_path.read_text(encoding="utf-8")
     assert str(tmp_path) not in text
     assert jpeg_with_gps_and_date.name not in text
-    assert (report_path.stat().st_mode & 0o777) == 0o600
+    if os.name == "posix":
+        # POSIX enforces 0o600; Windows cannot express it through os.chmod.
+        assert (report_path.stat().st_mode & 0o777) == 0o600
 
 
 def test_report_preview_marked_stale_when_scan_mode_changes(

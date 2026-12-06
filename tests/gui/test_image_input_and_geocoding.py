@@ -32,7 +32,7 @@ def test_manual_path_enter_loads_and_scans(window, qapp, jpeg_with_gps_and_date:
     wait_until_idle(window.controller)
     process_events(qapp)
     assert len(page.results) == 1
-    assert page.results[0].file_path == jpeg_with_gps_and_date
+    assert page.results[0].file_path.resolve() == jpeg_with_gps_and_date.resolve()
     assert page.stack.currentIndex() == 1
     assert page.path_edit.text() == str(jpeg_with_gps_and_date)
 
@@ -77,7 +77,7 @@ def test_open_dialog_loads_and_auto_scans(window, qapp, monkeypatch, clean_jpeg:
     wait_until_idle(window.controller)
     process_events(qapp)
     assert len(page.results) == 1
-    assert page.results[0].file_path == clean_jpeg
+    assert page.results[0].file_path.resolve() == clean_jpeg.resolve()
 
 
 def test_loading_second_image_clears_previous_results(window, qapp, jpeg_with_gps_and_date: Path, clean_jpeg: Path) -> None:

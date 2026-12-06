@@ -53,7 +53,7 @@ def test_sections_are_present_and_use_actual_file_facts(
     values = {row.prop.label: row.prop.value for row in file_card._rows}
     scan = page.results[0]
     assert values["File Name"] == jpeg_with_category_metadata.name
-    assert values["File Path"] == str(jpeg_with_category_metadata)
+    assert Path(values["File Path"]).resolve() == jpeg_with_category_metadata.resolve()
     assert values["File Format"] == scan.validation.format_name
     assert values["File Size"] == human_bytes(scan.validation.file_size)
     width, height = scan.validation.dimensions
@@ -256,6 +256,11 @@ def test_responsive_resize_and_both_themes(
     for width in (1080, 1500):
         window.resize(width, 820)
         process_events(qapp)
+        panel.set_technical_visible(True)
+        process_events(qapp)
+        # Compare against the actual window width: Qt may refuse to shrink below
+        # its real minimum size, and the meaningful invariant is that no child
+        # is wider than the window it lives in (no horizontal overflow).
         assert panel.technical_section.width() <= window.width()
         assert file_card.isVisible() is True
         assert all(row.value_label.wordWrap() for row in file_card._rows)
