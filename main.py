@@ -44,7 +44,7 @@ from modules.cleaning_plan import (
 )
 from modules.presets import PresetError, PresetStore
 from modules.metadata_remover import MetadataRemover, RemovalResult, validate_categories
-from modules.metadata_scanner import MetadataScanner, ScanResult
+from modules.metadata_scanner import MetadataScanner, ScanResult, metadata_summary_message
 from modules.metadata_verifier import (
     MetadataVerifier,
     VerificationOutcome,
@@ -519,7 +519,10 @@ def handle_scan(args: argparse.Namespace) -> int:
                 f"(use --detailed){Colors.RESET}")
 
     if detected == 0:
-        out(f"\n  {Colors.GREEN}No embedded metadata found. Image is clean.{Colors.RESET}")
+        message = metadata_summary_message(scan)
+        if message:
+            color = Colors.GREEN if scan.inspection_complete else Colors.YELLOW
+            out(f"\n  {color}{message}{Colors.RESET}")
 
     if _VERBOSE and scan.metadata_group_counts:
         out(f"\n{Colors.BOLD}Metadata groups:{Colors.RESET} " + ", ".join(
@@ -674,6 +677,7 @@ def handle_clean(args: argparse.Namespace) -> int:
         categories=plan.resolved_categories or valid_cats,
         overwrite_output=True,
         profile=profile_name,
+        full_clean=plan.is_full_clean,
     )
 
     if not removal.success:
@@ -700,6 +704,7 @@ def handle_clean(args: argparse.Namespace) -> int:
         original_image_path=in_path,
         profile=profile_name,
         scan_mode=_scan_mode(args),
+        full_clean=plan.is_full_clean,
     )
 
     out(f"\n{Colors.BOLD}Category Checks:{Colors.RESET}")
@@ -917,6 +922,7 @@ def _execute_saved_plan(args: argparse.Namespace, plan_path: Path) -> int:
         categories=plan.resolved_categories or plan.requested_categories,
         overwrite_output=True,
         profile=plan.profile,
+        full_clean=plan.is_full_clean,
     )
     if not removal.success:
         err(f"{Colors.RED}[FAILED] Metadata removal encountered errors:{Colors.RESET}")
@@ -935,6 +941,7 @@ def _execute_saved_plan(args: argparse.Namespace, plan_path: Path) -> int:
         original_image_path=plan.input_path,
         profile=plan.profile,
         scan_mode=_scan_mode(args),
+        full_clean=plan.is_full_clean,
     )
     out(f"\n{Colors.BOLD}Verification State:{Colors.RESET} "
         f"{format_state_badge(verification.verification_state)}")
@@ -1090,6 +1097,7 @@ def _batch_summary_dict(summary: BatchSummary) -> Dict[str, Any]:
         "total": summary.total_found,
         "success": summary.success_count,
         "failed": summary.failure_count,
+        "warnings": summary.warning_count,
         "verified_clean": summary.verified_clean_count,
         "partially_cleaned": summary.partially_cleaned_count,
         "sensitive_remaining": summary.sensitive_remaining_count,
@@ -1264,6 +1272,7 @@ def handle_batch(args: argparse.Namespace) -> int:
     out(f"  • Total images discovered: {summary.total_found}")
     out(f"  • Successfully processed:  {Colors.GREEN}{summary.success_count}{Colors.RESET}")
     out(f"  • Failed / corrupted:      {Colors.RED if summary.failure_count else Colors.GREEN}{summary.failure_count}{Colors.RESET}")
+    out(f"  • Warnings (needs review): {Colors.YELLOW}{summary.warning_count}{Colors.RESET}")
     out(f"  • Verified clean:          {Colors.GREEN}{summary.verified_clean_count}{Colors.RESET}")
     out(f"  • Partially cleaned:       {Colors.YELLOW}{summary.partially_cleaned_count}{Colors.RESET}")
     out(f"  • Sensitive data remains:  {Colors.RED}{summary.sensitive_remaining_count}{Colors.RESET}")
@@ -1308,7 +1317,7 @@ def handle_batch(args: argparse.Namespace) -> int:
 
     if summary.cancelled:
         return config.EXIT_WARNING
-    if summary.failure_count or summary.sensitive_remaining_count:
+    if summary.failure_count or summary.warning_count or summary.sensitive_remaining_count:
         return config.EXIT_WARNING
     if summary.processed_count == 0 and summary.total_found > 0:
         return config.EXIT_WARNING

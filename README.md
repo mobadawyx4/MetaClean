@@ -4,7 +4,7 @@
 
 MetaClean is an **Image Metadata Intelligence, Privacy Analysis, and Sanitization Platform** with both a **desktop graphical interface (GUI)** and a **command-line interface (CLI)**. It inspects image metadata, explains the privacy exposure, removes selected metadata into a new copy, independently verifies the result, and produces privacy-conscious reports.
 
-**Python 3.10+** · **PySide6 desktop GUI** · **ExifTool backend with Pillow fallback** · **Version 2.0.4** · **MIT License**
+**Python 3.10+** · **PySide6 desktop GUI** · **ExifTool backend with Pillow fallback** · **Version 2.0.5** · **MIT License**
 
 ## 1. Introduction
 
@@ -83,11 +83,11 @@ MetaClean is a cybersecurity graduation project focused on the metadata that cam
 ### Desktop GUI
 
 - Modern redesigned interface with dark and light themes.
-- Image loading through **Open**, **Paste**, **Ctrl+V**, **manual path input**, and **drag-and-drop**.
+- Image loading through one shared area: **Choose from device**, **Paste image** (`Ctrl+V`), **manual path input**, and **drag-and-drop**, with explicit selection removal and multi-image scanning.
 - Image preview and file facts before and after scanning.
 - Organized, collapsible metadata sections: File Information, Camera Information, Date & Time, Author & Personal Information, and Other Metadata.
 - Search by metadata name or value, category filtering, severity filtering, and sensitive-only filtering.
-- GPS information with decimal coordinates, raw values, copy coordinates, map opening, and optional reverse geocoding.
+- GPS information with decimal coordinates, raw values, copy coordinates, map opening, and optional reverse geocoding; **Mask values** masks GPS details and disables its copy, map and lookup actions.
 - **Sensitive Data Analysis** with expandable finding rows, severity counters, explanation, recommended action, and cleaning-category targeting.
 - Copy an individual value, a whole section, or all visible metadata.
 - Full-value viewing for long fields and **Mask values** for screen sharing.
@@ -113,7 +113,7 @@ MetaClean is a cybersecurity graduation project focused on the metadata that cam
 
 All screenshots below are captured from the running desktop application, not mockups or generated illustrations. The sample image uses fictional camera and author values.
 
-### Application pages (2.0.4)
+### Application pages (2.0.4 captures)
 
 | Dashboard | Metadata Scanner |
 | --- | --- |
@@ -251,7 +251,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 `install.ps1` creates `.venv` and installs `requirements.txt`. `run.ps1` launches the CLI.
 
-The desktop GUI has been verified on Linux in this project environment. The repository includes `run-gui.ps1`, but **Windows GUI compatibility has not been tested here**; validate the local Qt runtime before relying on it.
+The desktop GUI has been verified on Linux in this project environment. The repository includes `run-gui.ps1` and a Windows GUI CI job, but **Windows GUI compatibility has not been tested here and the Windows CI workflow status was not verified**; validate the local Qt runtime before relying on it.
 
 ## 7. Quick Start
 
@@ -316,7 +316,7 @@ The Scanner accepts several images at once and shows how many are selected; the 
 
 ### Result presentation
 
-The Scanner shows a privacy summary, Sensitive Data Analysis, a dedicated Location & GPS card, and grouped metadata cards. Metadata sections are collapsible, and each property has its own aligned label/value row with a copy action. Long values open in a read-only plain-text dialog; **Mask values** hides sensitive values from the display and section copies.
+The Scanner shows a privacy summary, Sensitive Data Analysis, a dedicated Location & GPS card, and grouped metadata cards. Metadata sections are collapsible, and each property has its own aligned label/value row with a copy action. Long values open in a read-only plain-text dialog; **Mask values** hides sensitive values from the display, GPS card, search and filter matching, and section copies, and disables the GPS copy, map and lookup actions while active.
 
 ### Privacy and network behaviour
 
@@ -625,7 +625,11 @@ Extraction, removal, and verification capabilities vary by format and by whether
 ## 17. Testing
 
 ```bash
-./venv/bin/python -m pytest tests -v
+# Core/backend suite
+./venv/bin/python -m pytest tests --ignore=tests/gui -q
+
+# Desktop GUI suite (headless)
+QT_QPA_PLATFORM=offscreen ./venv/bin/python -m pytest tests/gui -q
 ```
 
 Run a single module:
@@ -639,13 +643,11 @@ Run a single module:
 
 All tests use synthetic images generated during the test run; no sample photo or personal data is required. The adversarial corpus feeds malformed and deterministically mutated containers to the parser and scanner.
 
-The optional desktop suite runs headless with Qt's offscreen platform:
-
-```bash
-QT_QPA_PLATFORM=offscreen ./venv/bin/python -m pytest tests/gui -q
-```
-
-Last verified in the development environment: **437 non-GUI tests + 107 desktop GUI tests (544 total)** passing on Linux. The GUI was also launched with the real Qt `xcb` platform and navigated through all pages in both themes. Windows coverage is provided by the CI matrix; it was not executed locally.
+The Phase 2 verification results are recorded in
+[`docs/REMAINING_WORK_STATUS.md`](docs/REMAINING_WORK_STATUS.md)
+with the exact commands and environment. The Windows CI workflow in
+`.github/workflows/ci.yml` is configured but its status was not verified in
+this environment.
 
 ## 18. Limitations
 
@@ -658,7 +660,7 @@ Last verified in the development environment: **437 non-GUI tests + 107 desktop 
 - ExifTool support for exotic vendor MakerNotes varies by camera model.
 - Symlink protection is strongest on POSIX systems with `O_NOFOLLOW`. On platforms without it, the final-component check is lstat-based and a narrow time-of-check/time-of-use window remains; see [Methodology §5.4](docs/METHODOLOGY.md#54-path-and-symlink-policy-f-06).
 - Intermediate directory symlinks (for example a symlinked `/tmp` or home directory) are resolved once so the tool works on ordinary systems. Destructive replacement is still guarded by final-component and identity checks.
-- The desktop GUI has been verified on Linux with Qt `xcb`. The Windows GUI launcher is included but was not exercised in this project environment.
+- The desktop GUI suite runs on Linux with Qt offscreen. The Windows GUI launcher is included and a Windows CI job is configured, but Windows GUI execution was not verified in this project environment.
 - Live reverse-geocoding provider behaviour is not part of the automated test suite; the lookup requires user opt-in and per-request confirmation.
 - Batch cancellation is cooperative: the CLI `Ctrl+C` and the GUI **Cancel batch** button stop at the next file boundary, never during an in-progress atomic write.
 - Color Mode is shown only when the scan backend actually reports it; it is not guessed from file extensions.

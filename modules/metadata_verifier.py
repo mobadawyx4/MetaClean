@@ -137,6 +137,7 @@ class MetadataVerifier:
         self,
         targeted_categories: Optional[List[str] | str],
         profile: Optional[str],
+        full_clean: Optional[bool] = None,
     ) -> tuple[List[str], bool, Optional[str]]:
         prof = get_profile(profile) if profile else None
         if prof is not None:
@@ -146,6 +147,8 @@ class MetadataVerifier:
                 # For custom, verification targets come from the category list.
                 pass
             elif prof.categories:
+                if full_clean is True:
+                    return [c for c in config.METADATA_CATEGORIES if c != "all"], True, prof.key
                 return list(prof.categories), False, prof.key
 
         if targeted_categories is None or targeted_categories == "all" or targeted_categories == ["all"]:
@@ -157,6 +160,8 @@ class MetadataVerifier:
         is_full = "all" in active
         if is_full:
             active = [c for c in config.METADATA_CATEGORIES if c != "all"]
+        if full_clean is True:
+            is_full = True
         return active, is_full, prof.key if prof else None
 
     # ------------------------------------------------------------------
@@ -167,12 +172,14 @@ class MetadataVerifier:
         original_image_path: Optional[str | Path] = None,
         profile: Optional[str] = None,
         scan_mode: str = "standard",
+        full_clean: Optional[bool] = None,
     ) -> VerificationReport:
         """Independently verifies an image file.
 
         Args:
             scan_mode: Extraction depth for the verification scan; deeper modes
                 reduce the chance that an exotic metadata block is missed.
+            full_clean: Explicit full-clean marker from a reviewed plan.
         """
         try:
             resolved_target = safe_resolve_path(image_path, must_exist=True)
@@ -204,7 +211,7 @@ class MetadataVerifier:
             )
 
         active_targets, is_full_clean, profile_key = self._normalize_targets(
-            targeted_categories, profile
+            targeted_categories, profile, full_clean=full_clean
         )
 
         scan = self.scanner.scan(resolved_target, mode=scan_mode)

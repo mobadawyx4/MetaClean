@@ -115,6 +115,61 @@ def generate_collision_free_path(dest_dir: Path, original_filename: str) -> Path
     return candidate
 
 
+def _safe_relative_input_path(in_dir: Path, img_path: Path) -> Path:
+    """Validates that a discovered file stays inside the input root."""
+    try:
+        relative = img_path.relative_to(in_dir)
+    except ValueError as exc:
+        raise ValueError(
+            f"Refusing to process a path outside the input root: {img_path}"
+        ) from exc
+    if (
+        relative.is_absolute()
+        or not relative.parts
+        or any(part in ("", ".", "..") for part in relative.parts)
+    ):
+        raise ValueError(
+            f"Refusing to process a path outside the input root: {img_path}"
+        )
+    return relative
+
+
+def _batch_destination(
+    in_dir: Path,
+    out_dir: Path,
+    img_path: Path,
+    *,
+    recursive: bool,
+    overwrite: bool,
+) -> Path:
+    """Computes a safe destination filepath for a batch item.
+
+    Recursive batches mirror the input directory tree inside ``out_dir``;
+    non-recursive batches write flat files.  Collision suffixes are generated
+    inside the destination subdirectory.
+    """
+    relative = _safe_relative_input_path(in_dir, img_path)
+    if recursive:
+        dest_dir = out_dir / relative.parent
+        resolved_out = out_dir.resolve()
+        resolved_dest = dest_dir.resolve()
+        if (
+            resolved_dest != resolved_out
+            and resolved_out not in resolved_dest.parents
+        ):
+            raise ValueError(
+                "Refusing to write batch output outside the output directory: "
+                f"{img_path}"
+            )
+        dest_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        dest_dir = out_dir
+
+    if overwrite:
+        return dest_dir / img_path.name
+    return generate_collision_free_path(dest_dir, img_path.name)
+
+
 def _sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
@@ -455,10 +510,27 @@ class BatchProcessor:
 
                 assert out_dir is not None
                 # 3. Destination selection.
-                if overwrite:
-                    dest_file = out_dir / img_path.name
-                else:
-                    dest_file = generate_collision_free_path(out_dir, img_path.name)
+                try:
+                    dest_file = _batch_destination(
+                        in_dir,
+                        out_dir,
+                        img_path,
+                        recursive=recursive,
+                        overwrite=overwrite,
+                    )
+                except (ValueError, OSError) as exc:
+                    res.removal_status = "FAILED"
+                    res.error_message = str(exc)
+                    res.verification_status = "FAIL"
+                    res.verification_outcome = "VERIFICATION FAILED"
+                    summary.failure_count += 1
+                    summary.verification_failed_count += 1
+                    summary.processed_count += 1
+                    summary.file_results.append(res)
+                    _queue_record(img_path, "failed")
+                    if progress_callback:
+                        progress_callback(res, idx, len(image_files))
+                    continue
                 res.output_path = dest_file
 
                 # 4. Metadata removal.
@@ -496,6 +568,7 @@ class BatchProcessor:
                     ),
                     original_image_path=read_path,
                     profile=profile,
+                    scan_mode=scan_mode,
                 )
                 res.verification_status = verification.status.value
                 res.verification_outcome = verification.outcome.value
@@ -510,8 +583,6 @@ class BatchProcessor:
                     res.success = True
                 elif verification.verification_state == VerificationState.RESIDUAL_RISK:
                     summary.warning_count += 1
-                    summary.success_count += 1
-                    res.success = True
                 elif verification.verification_state == VerificationState.UNVERIFIED:
                     summary.incomplete_count += 1
                     summary.failure_count += 1
@@ -519,7 +590,8 @@ class BatchProcessor:
                     summary.failure_count += 1
 
                 if verification.outcome == VerificationOutcome.VERIFIED_CLEAN:
-                    summary.verified_clean_count += 1
+                    if verification.verification_state == VerificationState.CLEAN:
+                        summary.verified_clean_count += 1
                 elif verification.outcome == VerificationOutcome.PARTIALLY_CLEANED:
                     summary.partially_cleaned_count += 1
                 elif verification.outcome == VerificationOutcome.SENSITIVE_DATA_REMAINS:

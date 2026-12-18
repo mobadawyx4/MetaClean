@@ -219,6 +219,7 @@ class TagTableModel(QAbstractTableModel):
     def set_mask_sensitive(self, enabled: bool) -> None:
         self.beginResetModel()
         self._mask_sensitive = enabled
+        self._apply()
         self.endResetModel()
 
     def _apply(self) -> None:
@@ -235,10 +236,10 @@ class TagTableModel(QAbstractTableModel):
                 elif row.risk != self._severity:
                     continue
             if self._search:
-                haystack = " ".join(
-                    (row.tag.name, row.tag.group, row.tag.category, row.risk, row.value)
-                ).casefold()
-                if self._search not in haystack:
+                parts = [row.tag.name, row.tag.group, row.tag.category, row.risk]
+                if not (row.sensitive and self._mask_sensitive):
+                    parts.append(row.value)
+                if self._search not in " ".join(parts).casefold():
                     continue
             rows.append(row)
         self._rows = rows
@@ -773,6 +774,9 @@ class SensitiveFindingsCard(Card):
         QGuiApplication.clipboard().setText("\n".join(lines))
 
 
+_MASKED_VALUE_TEXT = "•••••• hidden while Mask values is enabled"
+
+
 class GPSCard(Card):
     def __init__(
         self,
@@ -789,6 +793,9 @@ class GPSCard(Card):
         self.body.setSpacing(9)
         self._details_open = False
         self.has_data = False
+        self._masked = False
+        self._compact_values: Dict[str, str] = {}
+        self._row_values: Dict[str, str] = {}
 
         header = QHBoxLayout()
         header.setSpacing(8)
@@ -844,6 +851,11 @@ class GPSCard(Card):
         self.precision_label = label("", "faint", wrap=True)
         self.precision_label.setVisible(False)
         details_layout.addWidget(self.precision_label)
+        self._geo_values: Dict[str, tuple[str, bool]] = {
+            "status": ("", False),
+            "location": ("", False),
+            "precision": ("", False),
+        }
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
@@ -875,9 +887,11 @@ class GPSCard(Card):
 
     # ------------------------------------------------------------------
     def _set_compact_row(self, row: int, key: str, value: str) -> None:
+        self._compact_values[key] = value
+        display = _MASKED_VALUE_TEXT if self._masked else value
         if key not in self.compact_rows:
             key_label = label(key, "muted")
-            value_label = shrinkable_label(value, "mono")
+            value_label = shrinkable_label(display, "mono")
             value_label.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
@@ -889,7 +903,7 @@ class GPSCard(Card):
             self._compact_layout.addWidget(value_label, row, 1)
             self.compact_rows[key] = value_label
         else:
-            self.compact_rows[key].setText(value)
+            self.compact_rows[key].setText(display)
 
     def _clear_compact(self) -> None:
         while self._compact_layout.count():
@@ -899,6 +913,7 @@ class GPSCard(Card):
                 widget.setParent(None)
                 widget.deleteLater()
         self.compact_rows.clear()
+        self._compact_values.clear()
         self.summary_container.setVisible(False)
 
     def _set_details_open(self, open_state: bool) -> None:
@@ -918,9 +933,11 @@ class GPSCard(Card):
         self._set_details_open(not self._details_open)
 
     def _set_row(self, row: int, key: str, value: str) -> None:
+        self._row_values[key] = value
+        display = _MASKED_VALUE_TEXT if self._masked else value
         if key not in self._rows:
             k = label(key, "muted")
-            v = shrinkable_label(value, "mono")
+            v = shrinkable_label(display, "mono")
             v.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
@@ -930,7 +947,7 @@ class GPSCard(Card):
             self.grid.addWidget(v, row, 1)
             self._rows[key] = v
         else:
-            self._rows[key].setText(value)
+            self._rows[key].setText(display)
 
     def clear_rows(self) -> None:
         while self.grid.count():
@@ -940,8 +957,67 @@ class GPSCard(Card):
                 w.setParent(None)
                 w.deleteLater()
         self._rows.clear()
+        self._row_values.clear()
+
+    def _apply_geo_values(self) -> None:
+        for key, widget in (
+            ("status", self.geo_status),
+            ("location", self.location_label),
+            ("precision", self.precision_label),
+        ):
+            text, visible = self._geo_values.get(key, ("", False))
+            if self._masked and visible and text:
+                widget.setText(_MASKED_VALUE_TEXT)
+            else:
+                widget.setText(text)
+            widget.setVisible(visible)
+
+    def _set_geo_value(self, key: str, text: str, visible: bool = True) -> None:
+        self._geo_values[key] = (text, bool(visible))
+        self._apply_geo_values()
+
+    def _refresh_masked_values(self) -> None:
+        for key, widget in self.compact_rows.items():
+            widget.setText(
+                _MASKED_VALUE_TEXT
+                if self._masked
+                else self._compact_values.get(key, "")
+            )
+        for key, widget in self._rows.items():
+            widget.setText(
+                _MASKED_VALUE_TEXT
+                if self._masked
+                else self._row_values.get(key, "")
+            )
+
+    def _refresh_action_buttons(self) -> None:
+        if self._masked:
+            self.copy_coords_button.setEnabled(False)
+            self.open_map_button.setEnabled(False)
+            self.lookup_button.setEnabled(False)
+            self.lookup_button.setToolTip(
+                "Coordinates are masked. Disable Mask values to look up a location."
+            )
+            return
+        self.copy_coords_button.setEnabled(self._gps is not None)
+        self.open_map_button.setEnabled(
+            bool(self._gps is not None and self._gps.google_maps_url)
+        )
+        self.refresh_geocoding_availability()
+
+    def set_masked(self, masked: bool) -> None:
+        self._masked = bool(masked)
+        self._refresh_masked_values()
+        self._apply_geo_values()
+        self._refresh_action_buttons()
 
     def refresh_geocoding_availability(self) -> None:
+        if self._masked:
+            self.lookup_button.setEnabled(False)
+            self.lookup_button.setToolTip(
+                "Coordinates are masked. Disable Mask values to look up a location."
+            )
+            return
         enabled = bool(self.settings is not None and self.settings.geocoding_enabled())
         self.lookup_button.setEnabled(bool(self._gps) and enabled and self._geo_runner is None)
         if self._gps and not enabled:
@@ -954,21 +1030,22 @@ class GPSCard(Card):
             )
 
     def _clear_geocode_result(self) -> None:
-        self.geo_status.setVisible(False)
-        self.geo_status.setText("")
-        self.location_label.setVisible(False)
-        self.location_label.setText("")
-        self.precision_label.setVisible(False)
-        self.precision_label.setText("")
+        self._geo_values = {
+            "status": ("", False),
+            "location": ("", False),
+            "precision": ("", False),
+        }
+        self._apply_geo_values()
 
     def _lookup_location(self) -> None:
-        if not self._gps or self._geo_runner is not None:
+        if self._masked or not self._gps or self._geo_runner is not None:
             return
         if self.settings is None or not self.settings.geocoding_enabled():
-            self.geo_status.setText(
-                "Reverse geocoding is disabled. Enable it in Settings > Privacy & Location Lookup first."
+            self._set_geo_value(
+                "status",
+                "Reverse geocoding is disabled. Enable it in Settings > Privacy & Location Lookup first.",
+                True,
             )
-            self.geo_status.setVisible(True)
             return
         confirmed = self.confirmer(
             self,
@@ -989,8 +1066,7 @@ class GPSCard(Card):
             return
         self.lookup_button.setEnabled(False)
         self._clear_geocode_result()
-        self.geo_status.setText("Looking up location…")
-        self.geo_status.setVisible(True)
+        self._set_geo_value("status", "Looking up location…", True)
         lat, lon = self._gps.latitude, self._gps.longitude
         token = self._geo_token
 
@@ -1008,21 +1084,28 @@ class GPSCard(Card):
             self.refresh_geocoding_availability()
             return
         self._geo_runner = None
-        self.lookup_button.setEnabled(True)
+        self._refresh_action_buttons()
         if not isinstance(result, GeocodeResult):
             self._on_geocode_failed("The location service returned an unexpected result.", token)
             return
         parts = [part for part in (result.city, result.region, result.country) if part]
         summary = ", ".join(parts) if parts else result.display_name
-        self.geo_status.setText("Location resolved by OpenStreetMap Nominatim.")
-        self.geo_status.setVisible(True)
-        self.location_label.setText(f"Readable location: {summary or result.display_name}")
-        self.location_label.setVisible(True)
+        self._set_geo_value(
+            "status", "Location resolved by OpenStreetMap Nominatim.", True
+        )
+        self._set_geo_value(
+            "location",
+            f"Readable location: {summary or result.display_name}",
+            True,
+        )
         detail = result.precision
         if result.display_name and result.display_name != summary:
             detail += f" · Provider label: {result.display_name}"
-        self.precision_label.setText(f"{detail}. {result.precision_detail}")
-        self.precision_label.setVisible(True)
+        self._set_geo_value(
+            "precision",
+            f"{detail}. {result.precision_detail}",
+            True,
+        )
         # Make the resolved location visible without another click.
         self._set_details_open(True)
 
@@ -1033,8 +1116,9 @@ class GPSCard(Card):
             return
         self._geo_runner = None
         self.refresh_geocoding_availability()
-        self.geo_status.setText(f"Location lookup failed: {message}")
-        self.geo_status.setVisible(True)
+        self._set_geo_value(
+            "status", f"Location lookup failed: {message}", True
+        )
 
     def set_scan(self, scan: Optional[ScanResult]) -> None:
         self._geo_token += 1
@@ -1110,9 +1194,7 @@ class GPSCard(Card):
                 self._set_row(row, "GPS Processing Method", gps.processing_method); row += 1
             if getattr(gps, "area_information", ""):
                 self._set_row(row, "GPS Area Information", gps.area_information); row += 1
-            self.copy_coords_button.setEnabled(True)
-            self.open_map_button.setEnabled(bool(gps.google_maps_url))
-            self.refresh_geocoding_availability()
+            self._refresh_action_buttons()
         else:
             self.status.setText(
                 "GPS-related tags were detected, but no readable latitude/longitude pair could be decoded. Expand the details to inspect the raw values."
@@ -1126,13 +1208,13 @@ class GPSCard(Card):
                 row += 1
 
     def _copy_coords(self) -> None:
-        if not self._gps:
+        if self._masked or not self._gps:
             return
         text = f"{self._gps.latitude:.6f}, {self._gps.longitude:.6f}"
         QGuiApplication.clipboard().setText(text)
 
     def _open_map(self) -> None:
-        if not self._gps or not self._gps.google_maps_url:
+        if self._masked or not self._gps or not self._gps.google_maps_url:
             return
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
@@ -1959,6 +2041,7 @@ class MetadataPanel(QWidget):
         masked = self.mask_sensitive.isChecked()
         self.model.set_mask_sensitive(masked)
         self.sensitive_card.set_masked(masked)
+        self.gps_card.set_masked(masked)
         for card in self._section_cards:
             card.set_masked(masked)
 
@@ -2011,17 +2094,20 @@ class MetadataPanel(QWidget):
     def _on_mask(self, enabled: bool) -> None:
         self.model.set_mask_sensitive(enabled)
         self.sensitive_card.set_masked(enabled)
+        self.gps_card.set_masked(enabled)
         for card in self._section_cards:
             card.set_masked(enabled)
+        self._apply_filters()
 
     def _apply_filters(self) -> None:
         search = self.search.text().strip().casefold()
         category = self._category
         severity = self.severity_filter.currentData() or "all"
         sensitive_only = self.sensitive_only.isChecked()
+        masked = self.mask_sensitive.isChecked()
 
         def matches(prop: Property) -> bool:
-            if search and search not in prop.search_text:
+            if search and search not in prop.search_text_for(mask_sensitive=masked):
                 return False
             if category != "all" and prop.category != category:
                 return False

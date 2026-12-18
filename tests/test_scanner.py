@@ -140,3 +140,83 @@ def test_real_gps_and_author_tags_are_still_detected():
 
     assert scanner._classify_tag("GPS", "GPSLatitude")[0] == "gps"
     assert scanner._classify_tag("IFD0", "Artist")[0] == "author"
+
+
+# ---------------------------------------------------------------------------
+# Issue 5: honest scan-summary wording when no privacy category is detected
+# ---------------------------------------------------------------------------
+def test_scan_summary_wording_incomplete_says_cannot_confirm(clean_jpeg: Path) -> None:
+    from modules.metadata_scanner import metadata_summary_message
+
+    scanner = MetadataScanner(exiftool_path=None)
+    scanner.exiftool_available = False
+    scan = scanner.scan(clean_jpeg)
+    assert not scan.categories["gps"].detected
+    message = metadata_summary_message(scan)
+    assert message == (
+        "Metadata inspection was incomplete with the available backend; "
+        "this scan cannot confirm the file is free of embedded metadata."
+    )
+    assert "clean" not in message.lower()
+
+
+def test_scan_summary_wording_complete_zero_tags_says_image_is_clean() -> None:
+    from modules.metadata_scanner import (
+        ScanResult,
+        ValidationResult,
+        metadata_summary_message,
+    )
+
+    scan = ScanResult(
+        file_path=__import__("pathlib").Path("empty.jpg"),
+        validation=ValidationResult(
+            file_path=__import__("pathlib").Path("empty.jpg"),
+            is_valid=True,
+        ),
+        scanner_backend="exiftool",
+        backend_version="test",
+        filesystem_metadata={},
+        image_metadata={},
+        categories={
+            "gps": __import__("modules.metadata_scanner", fromlist=["CategorySummary"]).CategorySummary(
+                name="gps", description="", detected=False
+            )
+        },
+        inspection_complete=True,
+    )
+    assert metadata_summary_message(scan) == "No embedded metadata found. Image is clean."
+
+
+def test_scan_summary_wording_informational_only_counts_tags(clean_jpeg: Path) -> None:
+    scan = MetadataScanner().scan(clean_jpeg)
+    from modules.metadata_scanner import metadata_summary_message
+
+    assert not any(cat.detected for cat in scan.categories.values())
+    message = metadata_summary_message(scan)
+    assert message == (
+        "No privacy metadata categories were detected; "
+        f"{scan.total_embedded_tags} informational, structural or unclassified "
+        "tag(s) were reported."
+    )
+
+
+def test_cli_scan_clean_image_does_not_overclaim_clean(clean_jpeg: Path) -> None:
+    import re
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "main.py", "scan", str(clean_jpeg), "--no-color"],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+        timeout=90,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "No privacy metadata categories were detected;" in result.stdout
+    assert re.search(
+        r"No privacy metadata categories were detected; \d+ informational, "
+        r"structural or unclassified tag\(s\) were reported\.",
+        result.stdout,
+    )
+    assert "No embedded metadata found. Image is clean." not in result.stdout

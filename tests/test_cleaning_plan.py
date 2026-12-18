@@ -54,6 +54,24 @@ def test_selective_plan_warns_about_residual_risk(clean_jpeg: Path) -> None:
     )
 
 
+def test_explicit_all_thirteen_categories_stays_selective(clean_jpeg: Path) -> None:
+    """A custom selection of all 13 categories is still a selective plan."""
+    import config
+
+    resolved_categories = [
+        key for key in config.METADATA_CATEGORIES if key != "all"
+    ]
+    plan = build_cleaning_plan(clean_jpeg, categories=resolved_categories)
+
+    assert plan.is_full_clean is False
+    assert sorted(plan.resolved_categories) == sorted(resolved_categories)
+    assert not any(action.category == "all" for action in plan.removals)
+    assert any(action.category == "gps" for action in plan.removals)
+    assert any("Selective cleaning" in warning for warning in plan.warnings)
+    assert any("Container structure" in action.target for action in plan.preserved)
+    assert "Scope  : SELECTIVE" in render_plan_text(plan)
+
+
 def test_plan_records_appended_data(temp_dir: Path, clean_jpeg: Path) -> None:
     path = temp_dir / "appended.jpg"
     path.write_bytes(clean_jpeg.read_bytes() + b"\xde\xad\xbe\xef")

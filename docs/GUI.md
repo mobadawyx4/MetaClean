@@ -1,7 +1,7 @@
 # MetaClean Desktop GUI
 
 The MetaClean desktop application is an optional PySide6 front end for the
-existing MetaClean 2.0.4 backend. It performs the same scans, cleanups,
+existing MetaClean 2.0.5 backend. It performs the same scans, cleanups,
 independent verifications, batch runs and redacted report exports as the CLI,
 but presents them in a native window with a dark or light theme.
 
@@ -15,7 +15,7 @@ replaces, patches or bypasses backend logic; it calls the same modules that
 | --- | --- | --- |
 | ![Scanner](images/scanner-redesign-dark-compact.png) | ![Cleaner](images/gui-2.0.4-cleaner.png) | ![Reports](images/reports-original-design-final.png) |
 
-Additional 2.0.4 page captures: [Dashboard](images/gui-2.0.4-dashboard.png),
+Additional 2.0.4 page captures (retained from the 2.0.4 documentation set): [Dashboard](images/gui-2.0.4-dashboard.png),
 [Batch Processing](images/gui-2.0.4-batch.png) and
 [Settings](images/gui-2.0.4-settings.png).
 
@@ -78,6 +78,9 @@ ExifTool on Windows:
 ```powershell
 winget install OliverBetz.ExifTool
 ```
+
+The repository configures a Windows GUI CI job in `.github/workflows/ci.yml`,
+but its status was not verified in this project environment.
 
 ---
 
@@ -178,7 +181,7 @@ Global keyboard shortcuts:
 - Clean images show a short positive message instead of empty finding rows.
 - After a scan, the grouped metadata area opens automatically with search, category/severity filters, sensitive-only filter, value masking and copy actions. Sections are **File Information**, **Camera Information**, **Date & Time**, **Author & Personal Information** and **Other Metadata**. File Information and the core camera/date sections open by default; Author and Other start collapsed. **Hide all metadata** collapses the whole area, and **Show all metadata** restores it. GPS remains in the dedicated **Location & GPS** card above and is not duplicated in the generic list.
 - Every metadata property has its own aligned row: label on the left, value beside it, risk indicator where the backend classifies it as sensitive, and a copy-value button. Section headers provide **Copy section**; **Expand all** / **Collapse all** control the whole list.
-- Long values show a short preview plus **View**, which opens a read-only plain-text dialog with the complete value. Per-row and section copies use the complete value unless **Mask values** is enabled.
+- Long values show a short preview plus **View**, which opens a read-only plain-text dialog with the complete value. Per-row and section copies use the complete value unless **Mask values** is enabled. While masking is enabled, the GPS card also hides coordinates and geocoded location details, disables its copy/map/lookup actions, and masked sensitive values are excluded from search and filter matching (names remain searchable).
 - Loading another image clears the previous image's results immediately.
 
 ![Scanner compact results, dark theme](images/scanner-redesign-dark-compact.png)
@@ -388,8 +391,11 @@ loops (no pytest-qt). They run with `QT_QPA_PLATFORM=offscreen` and isolated
 `QSettings`, so they do not touch the user's desktop configuration.
 
 ```bash
-./venv/bin/python -m pytest tests/gui -q
-./venv/bin/python -m pytest tests -q
+# Core/backend suite
+./venv/bin/python -m pytest tests --ignore=tests/gui -q
+
+# Desktop GUI suite (Linux, headless)
+QT_QPA_PLATFORM=offscreen ./venv/bin/python -m pytest tests/gui -q
 ```
 
 The GUI suite covers:
@@ -447,9 +453,8 @@ claiming a clean result.
 
 ### The window opens but some pages look clipped
 
-The minimum window size is 1080×720. Resize the window or maximize it; all
-pages scroll vertically and none require horizontal scrolling at the minimum
-size.
+The minimum window size is 1400×720. Resize the window or maximize it; all
+pages are laid out to fit the minimum width without clipping.
 
 ### Batch appears to keep running after closing
 

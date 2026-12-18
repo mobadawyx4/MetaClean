@@ -4,7 +4,62 @@ All notable changes to MetaClean are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic
 versioning.
 
-## [2.0.4] — Unreleased
+## [2.0.5] — Unreleased
+
+This is a correctness release. It fixes cases where cleaning, verification,
+batch reporting, scan summaries, and masked GUI views could overstate or leak
+results. Existing CLI commands, profiles, categories, scan modes, formats and
+security boundaries are otherwise unchanged.
+
+### Fixed
+
+- Full-clean semantics now require an explicit signal: a reviewed plan marked
+  full-clean, `"all"` in the category list, or a profile resolving to `["all"]`.
+  Explicitly selecting all 13 removable categories remains a selective clean
+  and reports preserved structures instead of claiming a full clean.
+- GUI Verification and report preparation now resolve `preset:` profile
+  categories before verifying, instead of ignoring preset category targets.
+- Batch verification now uses the requested scan mode.
+- Batch residual-risk results are counted as warnings, not successes:
+  `processed_count == success_count + warning_count + failure_count`, the CLI
+  exits with `EXIT_WARNING` when warnings exist, and the GUI labels
+  residual-risk rows `Needs review`. Residual entries are recorded as
+  non-completed in the schema-v2 resume queue so they are not skipped on resume;
+  batch summary output reports `warnings` and `incomplete` without a duplicate
+  `needs_review` key.
+- Recursive batch runs preserve the input directory layout under the output
+  directory; non-recursive runs remain flat, collision suffixes stay inside the
+  destination subdirectory, and paths that would escape the input root are
+  refused.
+- Scan summaries no longer claim "Image is clean" when inspection was
+  incomplete or when only informational, structural or unclassified tags were
+  found. The summary now distinguishes incomplete inspection, a genuinely empty
+  metadata result, and informational-only results with the reported tag count.
+- **Mask values** now also masks GPS coordinates, raw GPS fields and geocoded
+  location details, and disables GPS copy, open-map and lookup actions. Masked
+  sensitive values are excluded from metadata search and table filtering while
+  labels and names remain searchable; active filters are re-applied when
+  masking changes.
+- Version bumped to `2.0.5`.
+
+### Tests
+
+- Added regression coverage for explicit full-clean semantics, GUI preset
+  verification and report targets, batch residual-risk accounting and
+  scan-mode propagation, recursive batch layout safety, honest scan-summary
+  wording, GPS-card masking and action blocking, masked search exclusion, and
+  release metadata.
+
+### Documentation
+
+- Release metadata updated to `2.0.5`; changelog dates record only those
+  evidenced by repository history, and a 2.0.0 entry records the files
+  evidenced by commit `0b62d5e`.
+- README, GUI documentation and roadmap claims were reconciled with the current
+  code, including test counts from the Phase 2 verification run and the
+  unverified status of the Windows CI workflow.
+
+## [2.0.4] — 2026-12-06
 
 This release refines the desktop experience identified by the independent UI/UX
 review. The CLI, backend behaviour, supported formats, profiles, categories,
@@ -125,7 +180,7 @@ protections are unchanged.
   reflects the corrected sidebar labels. README and `docs/GUI.md` reference the
   new images.
 
-## [2.0.3] — Unreleased
+## [2.0.3] — 2026-12-05
 
 This release is a focused GUI consolidation and status-clarity pass. It keeps
 the CLI, backend, profiles, categories, scan modes, report formats and every
@@ -159,7 +214,7 @@ existing page unchanged.
   drop, paste, manual-path and verification coverage was extended rather than
   removed.
 
-## [2.0.2] — Unreleased
+## [2.0.2] — date not recorded in repository history
 
 This release remediates the confirmed findings from the independent 2.0.1 audit.
 It is additive: existing CLI commands, profiles, categories, scan modes, report
@@ -209,15 +264,15 @@ formats and GUI pages keep working.
 
 ### Known limitations
 
-- Windows execution was not available in the development environment; Windows
-  coverage is provided by CI.
+- Windows execution was not available in the development environment; a
+  Windows CI workflow is configured, but its results were not verified there.
 - macOS is out of scope.
 - A filesystem race between the final source-identity check and the atomic
   output replacement remains possible; the window is small and documented.
 - Pixel comparison remains bounded to `MAX_FRAMES = 64`; larger inputs return
   `TRUNCATED` rather than an unsupported completeness claim.
 
-## [2.0.1]
+## [2.0.1] — date not recorded in repository history
 
 This release is a verification-integrity and hardening pass. It is additive:
 existing CLI commands, profiles, categories, report formats and the GUI keep
@@ -252,7 +307,8 @@ working.
 - Versioned privacy taxonomy: person/region and URL classification plus
   `ruleset_version`.
 - Adversarial synthetic corpus and deterministic bounded fuzzing tests.
-- Linux and Windows CI workflow plus offscreen Linux GUI tests.
+- CI workflow configuration for Linux and Windows plus offscreen Linux GUI
+  tests (workflow status not verified locally).
 
 ### Changed
 
@@ -272,7 +328,41 @@ working.
 
 ### Known limitations
 
-- Windows execution was not available in the development environment; Windows
-  coverage is provided by the CI configuration and a manual checklist.
+- Windows execution was not available in the development environment; a
+  Windows CI workflow and manual checklist are configured, but their results
+  were not verified there.
 - macOS is out of scope.
 - Cooperative cancellation stops between files, not mid-file.
+
+## [2.0.0] — 2026-11-18
+
+Commit `0b62d5e` ("Release MetaClean 2.0.0: complete metadata scanning,
+sanitization, verification, and reporting") records this release. The commit
+added the modules, documentation and test suites listed below and updated the
+existing core, tests and README; no repository changelog entry for 2.0.0
+existed before this one.
+
+### Added
+
+- Modules: `modules/exiftool_backend.py`, `modules/file_analyzer.py`,
+  `modules/json_encoder.py`, `modules/comparison.py`, `modules/metadata_types.py`,
+  `modules/report_redaction.py`, `modules/sanitizer_profiles.py`.
+- Documentation: `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_PLAN.md`,
+  `docs/METHODOLOGY.md`, `docs/REMAINING_WORK_STATUS.md`,
+  `docs/THREAT_MODEL.md`.
+- Test suites: `tests/test_batch_advanced.py`,
+  `tests/test_category_coverage.py`, `tests/test_cli.py`,
+  `tests/test_comparison_report.py`, `tests/test_file_analyzer.py`,
+  `tests/test_fs_safety.py`, `tests/test_json_encoder.py`,
+  `tests/test_orientation.py`, `tests/test_privacy_levels.py`,
+  `tests/test_profiles.py`, `tests/test_report_redaction.py`.
+
+### Changed
+
+- Updated `README.md`, `config.py`, `main.py`,
+  `modules/batch_processor.py`, `modules/image_validator.py`,
+  `modules/metadata_remover.py`, `modules/metadata_scanner.py`,
+  `modules/metadata_verifier.py`, `modules/privacy_analyzer.py`,
+  `modules/report_generator.py`, `tests/conftest.py`, `tests/test_batch.py`,
+  `tests/test_remover.py`, `tests/test_scanner.py` and
+  `tests/test_verifier.py`.

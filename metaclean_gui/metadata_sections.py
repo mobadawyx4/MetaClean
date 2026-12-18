@@ -163,18 +163,21 @@ class Property:
     tag_key: str = ""
     derived: bool = False
 
+    def search_text_for(self, *, mask_sensitive: bool = False) -> str:
+        parts = [
+            self.label,
+            self.raw_name,
+            self.group,
+            self.category,
+            self.risk,
+        ]
+        if not (mask_sensitive and self.sensitive):
+            parts.insert(1, self.value)
+        return " ".join(parts).casefold()
+
     @property
     def search_text(self) -> str:
-        return " ".join(
-            (
-                self.label,
-                self.value,
-                self.raw_name,
-                self.group,
-                self.category,
-                self.risk,
-            )
-        ).casefold()
+        return self.search_text_for()
 
 
 @dataclass

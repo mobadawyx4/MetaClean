@@ -147,6 +147,10 @@ def verify_image(
     profile: str | None = None,
     scan_mode: str = "standard",
 ) -> VerificationReport:
+    preset_categories = _resolve_preset_categories(profile) if profile else None
+    if preset_categories is not None:
+        targets = preset_categories
+        profile = None
     return MetadataVerifier().verify(
         image_path=image_path,
         targeted_categories=targets,
@@ -170,6 +174,9 @@ def batch_file_status(item: BatchFileResult) -> str:
     outcome = (item.verification_outcome or "").upper()
     if outcome == "SCAN ONLY":
         return "Scanned"
+    state = (item.verification_state or "").replace("_", " ").upper()
+    if state == "RESIDUAL RISK":
+        return "Needs review"
     if item.error_message and not item.success:
         return "Failed"
     if item.success and outcome == "VERIFIED CLEAN":
@@ -179,8 +186,7 @@ def batch_file_status(item: BatchFileResult) -> str:
     if outcome == "VERIFICATION FAILED":
         return "Needs review" if item.removal_status == "COMPLETED" else "Failed"
     if item.success:
-        state = (item.verification_state or "").upper()
-        if state in ("RESIDUAL_RISK", "UNVERIFIED") or outcome == "UNVERIFIED":
+        if state in ("RESIDUAL RISK", "UNVERIFIED") or outcome == "UNVERIFIED":
             return "Needs review"
         return "Processed"
     return "Incomplete"
@@ -302,6 +308,8 @@ def batch_summary_dict(summary: BatchSummary) -> Dict[str, Any]:
         "total": summary.total_found,
         "success": summary.success_count,
         "failed": summary.failure_count,
+        "warnings": summary.warning_count,
+        "incomplete": summary.incomplete_count,
         "verified_clean": summary.verified_clean_count,
         "partially_cleaned": summary.partially_cleaned_count,
         "sensitive_remaining": summary.sensitive_remaining_count,
@@ -410,10 +418,19 @@ def prepare_report(
     if cleaned_path:
         progress(2, 3, "Verifying cleaned image…")
         verifier = MetadataVerifier(scanner=scanner)
+        verification_targets = None
+        verification_profile = profile
+        preset_categories = (
+            _resolve_preset_categories(profile) if profile else None
+        )
+        if preset_categories is not None:
+            verification_targets = preset_categories
+            verification_profile = None
         verification = verifier.verify(
             cleaned_path,
+            targeted_categories=verification_targets,
             original_image_path=image_path,
-            profile=profile,
+            profile=verification_profile,
             scan_mode=scan_mode,
         )
     progress(3, 3, "Building report preview…")

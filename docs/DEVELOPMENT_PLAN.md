@@ -6,7 +6,7 @@ This document records the phased delivery of MetaClean 2.0 and the planned futur
 
 | Phase | Objective | Deliverables | Status |
 | --- | --- | --- | --- |
-| 0 | Baseline audit | Repository audit, dependency check, 39 passing tests, ExifTool discovery. | Complete |
+| 0 | Baseline audit | Repository audit, dependency check, baseline test discovery, ExifTool discovery. | Complete |
 | 1 | Configuration and backend hardening | `config.py` scan modes, categories, structural allowlist; `modules/exiftool_backend.py` with safe argv, timeouts, JSON parsing, numeric pass, write helper. | Complete |
 | 2 | Exhaustive extraction | Rewritten `metadata_scanner.py`: provenance fields, deep/privacy/full modes, GPS decoding, derived handling, warnings, group counts. | Complete |
 | 3 | Privacy taxonomy | Rewritten `privacy_analyzer.py`: five levels, documented scoring, category breakdown, contact/PII detection, masking, recommendations. | Complete |
@@ -62,7 +62,7 @@ All fixtures generate synthetic images at test time; no personal data or sample 
 
 ### 4.2 Classification quality
 
-- Rule versioning and a published rule changelog.
+- A published rule changelog for the existing versioned taxonomy (`RISK_RULESET_VERSION`).
 - A labelled evaluation corpus of real camera files.
 - Configurable policy profiles for organisations (e.g. journalism vs. healthcare).
 - Optional locale-aware PII detection (national ID formats, addresses).
@@ -92,6 +92,6 @@ All fixtures generate synthetic images at test time; no personal data or sample 
 
 - The original repository structure and CLI command names were preserved.
 - No user files were deleted or overwritten.
-- No external dependency was added beyond Pillow and pytest.
+- Backend dependencies remain Pillow and pytest; PySide6 is an optional GUI dependency.
 - No network access or metadata execution was introduced.
 - Nothing was committed or pushed without explicit authorization.

@@ -8,26 +8,26 @@ This document tracks the audit, implementation, and test verification status for
 
 | Finding | Area | Description | Status | Test Suite |
 | :--- | :--- | :--- | :--- | :--- |
-| **F-10** | File Analysis | Structural JPEG/PNG/BMP/WEBP analysis & resource limits | **FIXED** | `tests/test_file_analyzer.py` (10 passed) |
-| **F-11** | Reporting | CSV formula injection protection & number preservation | **FIXED** | `tests/test_comparison_report.py` (9 passed) |
-| **F-12** | Privacy | Phone number masking in free-text value previews | **FIXED** | `tests/test_privacy_levels.py` (23 passed) |
-| **F-13** | Privacy | Contact & personal information (PII) classification | **FIXED** | `tests/test_privacy_levels.py` (23 passed) |
-| **F-14** | Privacy | GPS altitude and textual location privacy indicators | **FIXED** | `tests/test_privacy_levels.py` (23 passed) |
-| **F-15** | Batch | Accurate batch counters & collision detection | **FIXED** | `tests/test_batch_advanced.py`, `tests/test_batch.py` (17 passed) |
-| **F-16** | CLI | Strict error handling & standardized CLI exit codes | **FIXED** | `tests/test_cli.py` (14 passed) |
-| **F-17** | Profiles | Custom profile validation (prevent accidental full clean) | **FIXED** | `tests/test_profiles.py` (12 passed) |
-| **F-18** | Security | Filesystem safety & restricted output permissions (0o600) | **FIXED** | `tests/test_fs_safety.py` (24 passed) |
-| **F-19** | Batch | `--max-files` ceiling enforcement & non-positive rejection | **FIXED** | `tests/test_batch_advanced.py` (17 passed) |
-| **F-20** | Remover | Informative warnings on no-op / zero-tag removal | **FIXED** | `tests/test_remover.py` (9 passed) |
-| **F-21** | Redaction | Path redaction & structural resource limits | **FIXED** | `tests/test_report_redaction.py` (12 passed) |
+| **F-10** | File Analysis | Structural JPEG/PNG/BMP/WEBP analysis & resource limits | **FIXED** | `tests/test_file_analyzer.py` |
+| **F-11** | Reporting | CSV formula injection protection & number preservation | **FIXED** | `tests/test_comparison_report.py` |
+| **F-12** | Privacy | Phone number masking in free-text value previews | **FIXED** | `tests/test_privacy_levels.py` |
+| **F-13** | Privacy | Contact & personal information (PII) classification | **FIXED** | `tests/test_privacy_levels.py` |
+| **F-14** | Privacy | GPS altitude and textual location privacy indicators | **FIXED** | `tests/test_privacy_levels.py` |
+| **F-15** | Batch | Accurate batch counters & collision detection | **FIXED** | `tests/test_batch_advanced.py`, `tests/test_batch.py` |
+| **F-16** | CLI | Strict error handling & standardized CLI exit codes | **FIXED** | `tests/test_cli.py` |
+| **F-17** | Profiles | Custom profile validation (prevent accidental full clean) | **FIXED** | `tests/test_profiles.py` |
+| **F-18** | Security | Filesystem safety & restricted output permissions (0o600) | **FIXED** | `tests/test_fs_safety.py` |
+| **F-19** | Batch | `--max-files` ceiling enforcement & non-positive rejection | **FIXED** | `tests/test_batch_advanced.py` |
+| **F-20** | Remover | Informative warnings on no-op / zero-tag removal | **FIXED** | `tests/test_remover.py` |
+| **F-21** | Redaction | Path redaction & structural resource limits | **FIXED** | `tests/test_report_redaction.py` |
 | **F-22** | CLI / Library | Library and CLI behavioral consistency | **FIXED** | `tests/test_cli.py`, `main.py` |
 | **F-23** | Documentation | Comprehensive user & technical documentation | **FIXED** | `README.md`, `docs/*` |
 | **F-24** | Remover | Secure metadata removal & fail-closed execution | **FIXED** | `tests/test_fs_safety.py`, `tests/test_remover.py` |
-| **F-25** | Verification | Independent verification consistency & residual allowlist | **FIXED** | `tests/test_verifier.py` (15 passed), `tests/test_category_coverage.py` (87 passed) |
+| **F-25** | Verification | Independent verification consistency & residual allowlist | **FIXED** | `tests/test_verifier.py`, `tests/test_category_coverage.py` |
 | **F-26** | Configuration | Single source of truth for scan-mode descriptions | **FIXED** | `config.py`, `main.py` |
 | **F-27** | Reporting | Batch and report export consistency (redacted by default) | **FIXED** | `tests/test_comparison_report.py`, `main.py` |
 
-**Full Test Suite Result:** **273 passed**, 0 failed.
+**Historical note:** the F-10..F-27 findings were recorded during the 2.0.0 audit. Historical test counts have been removed; current Phase 2 verification results are recorded in the 2.0.5 section below.
 
 ---
 
@@ -39,7 +39,7 @@ This document tracks the audit, implementation, and test verification status for
   - `modules/file_analyzer.py`: Implemented `_riff_declared_size` for RIFF/WEBP and `_bmp_declared_size` for BMP headers. Added `end_marker_found = True` when container size is fully accounted for. Added dedicated detection and findings for `trailing_data_bmp`, `trailing_data_webp`, `bmp_size_mismatch`, and `webp_size_mismatch`.
   - `config.py`: Enforced structural parser bounds (`STRUCTURE_MAX_SEGMENTS = 10_000`, `STRUCTURE_MAX_CHUNKS = 10_000`, `STRUCTURE_MAX_ENTROPY_SCAN_BYTES = 64 KiB`).
 - **Relevant Files**: `modules/file_analyzer.py`, `config.py`
-- **Test Evidence**: `tests/test_file_analyzer.py::test_bmp_structure_and_trailing_data`, `tests/test_file_analyzer.py::test_webp_trailing_data_and_size_mismatch` (10 passed).
+- **Test Evidence**: `tests/test_file_analyzer.py::test_bmp_structure_and_trailing_data`, `tests/test_file_analyzer.py::test_webp_trailing_data_and_size_mismatch`.
 
 ---
 
@@ -48,7 +48,7 @@ This document tracks the audit, implementation, and test verification status for
 - **Implementation**:
   - `modules/report_generator.py`: Updated `_csv_safe` to inspect the character following a leading minus (`-`). If followed by a digit or period (`.`), it is recognized as a legitimate negative number and left unquoted. Formula injection triggers (`=`, `+`, `@`, and `-` followed by non-digits) are prefixed with a single quote (`'`). Control characters (`ord(ch) < 32`) are stripped.
 - **Relevant Files**: `modules/report_generator.py`
-- **Test Evidence**: `tests/test_comparison_report.py::test_csv_safe_preserves_negative_numbers_and_strips_controls` (9 passed).
+- **Test Evidence**: `tests/test_comparison_report.py::test_csv_safe_preserves_negative_numbers_and_strips_controls`.
 
 ---
 
@@ -81,7 +81,7 @@ This document tracks the audit, implementation, and test verification status for
     - Corrected `gps_altitude = any("altitude" in i.tag_name.lower() for i in items)` so non-altitude GPS tags do not falsely trip `gps_altitude_detected`.
     - Added `gps_altitude_detected` and `gps_location_text_detected` to legacy dictionary `analyze()` path.
 - **Relevant Files**: `modules/privacy_analyzer.py`
-- **Test Evidence**: `tests/test_privacy_levels.py::test_gps_location_text_detected_flag`, `tests/test_privacy_levels.py::test_gps_altitude_detected_flag`, `tests/test_privacy_levels.py::test_gps_latitude_only_flags`, `tests/test_privacy_levels.py::test_legacy_analyze_gps_flags` (23 passed).
+- **Test Evidence**: `tests/test_privacy_levels.py::test_gps_location_text_detected_flag`, `tests/test_privacy_levels.py::test_gps_altitude_detected_flag`, `tests/test_privacy_levels.py::test_gps_latitude_only_flags`, `tests/test_privacy_levels.py::test_legacy_analyze_gps_flags`.
 
 ---
 
@@ -104,7 +104,7 @@ This document tracks the audit, implementation, and test verification status for
     - `3` (`config.EXIT_USAGE_ERROR`): CLI usage error, invalid arguments, or unknown profiles.
   - Implemented `_Parser` subclass to raise `SystemExit(config.EXIT_USAGE_ERROR)` on argparse syntax errors.
 - **Relevant Files**: `main.py`, `config.py`
-- **Test Evidence**: `tests/test_cli.py::test_scan_invalid_file_exits_2`, `tests/test_cli.py::test_scan_fail_on_risk`, `tests/test_cli.py::test_usage_error_exit_code` (14 passed).
+- **Test Evidence**: `tests/test_cli.py::test_scan_invalid_file_exits_2`, `tests/test_cli.py::test_scan_fail_on_risk`, `tests/test_cli.py::test_usage_error_exit_code`.
 
 ---
 
@@ -124,7 +124,7 @@ This document tracks the audit, implementation, and test verification status for
   - `modules/metadata_remover.py` and `modules/report_generator.py`: Working copies and reports are created via `tempfile.mkstemp`, enforcing `0o600` (read/write by owner only) on POSIX platforms.
   - Refusal of symlinks on input and destination paths prevents link traversal and clobbering attacks.
 - **Relevant Files**: `modules/metadata_remover.py`, `modules/report_generator.py`
-- **Test Evidence**: `tests/test_fs_safety.py::test_output_and_report_file_permissions` (24 passed).
+- **Test Evidence**: `tests/test_fs_safety.py::test_output_and_report_file_permissions`.
 
 ---
 
@@ -142,7 +142,7 @@ This document tracks the audit, implementation, and test verification status for
 - **Implementation**:
   - `modules/metadata_remover.py`: In `_clean_with_exiftool`, if `updated == 0`, adds an explicit warning: `"ExifTool reported that no tags were updated; the requested fields may have already been absent..."`. If `updated is None`, warns that update count could not be confirmed.
 - **Relevant Files**: `modules/metadata_remover.py`
-- **Test Evidence**: `tests/test_remover.py::test_noop_removal_warns_when_no_tags_updated` (9 passed).
+- **Test Evidence**: `tests/test_remover.py::test_noop_removal_warns_when_no_tags_updated`.
 
 ---
 
@@ -151,7 +151,7 @@ This document tracks the audit, implementation, and test verification status for
 - **Implementation**:
   - `modules/report_redaction.py`: Employs a strict allowlist (`SAFE_STRUCTURAL_VALUE_NAMES`, `SAFE_FILESYSTEM_FIELDS`) for redacted reports. Replaces file paths, directory paths, and usernames with `[REDACTED-PATH]` via `_HOME_PATH_RE`.
 - **Relevant Files**: `modules/report_redaction.py`, `config.py`
-- **Test Evidence**: `tests/test_report_redaction.py` (12 passed).
+- **Test Evidence**: `tests/test_report_redaction.py`.
 
 ---
 
@@ -180,7 +180,7 @@ This document tracks the audit, implementation, and test verification status for
   - Inode validation before and after cleaning steps ensures files are not swapped mid-process.
   - Fail-closed execution: any validation failure aborts installation and preserves original target.
 - **Relevant Files**: `modules/metadata_remover.py`, `modules/exiftool_backend.py`
-- **Test Evidence**: `tests/test_fs_safety.py` (24 passed), `tests/test_remover.py` (9 passed).
+- **Test Evidence**: `tests/test_fs_safety.py`, `tests/test_remover.py`.
 
 ---
 
@@ -191,7 +191,7 @@ This document tracks the audit, implementation, and test verification status for
   - `modules/comparison.py`: Aligned structural remaining checks with `config.is_structural_tag(tag.group, tag.name)`, eliminating erroneous exemptions for arbitrary derived tags (such as `Composite:GPSPosition`).
   - `modules/metadata_verifier.py`: Verification re-reads the output independently and checks targeted categories against `STRUCTURAL_TAG_ALLOWLIST` and `is_structural_tag`. Non-targeted categories are accurately reported as preserved rather than failed.
 - **Relevant Files**: `config.py`, `modules/comparison.py`, `modules/metadata_verifier.py`
-- **Test Evidence**: `tests/test_verifier.py` (15 passed), `tests/test_category_coverage.py` (87 passed), `tests/test_comparison_report.py` (10 passed).
+- **Test Evidence**: `tests/test_verifier.py`, `tests/test_category_coverage.py`, `tests/test_comparison_report.py`.
 
 ---
 
@@ -211,6 +211,56 @@ This document tracks the audit, implementation, and test verification status for
   - `modules/report_generator.py`: `export_batch_report` defaults to `redact=True`. Both single-file and batch exporters support `json`, `csv`, and `html` with consistent redaction allowlists and injection protection.
 - **Relevant Files**: `modules/report_generator.py`, `main.py`
 - **Test Evidence**: `tests/test_comparison_report.py::test_batch_exports_json_csv_html`, `tests/test_comparison_report.py::test_export_report_dispatch_and_errors`.
+
+---
+
+## 2.0.5 — Correctness release
+
+This release fixes correctness and honesty issues without expanding scope or
+changing supported formats, profiles, categories or security boundaries.
+
+- **Full-clean semantics**: full cleaning is triggered only by an explicit
+  signal — a reviewed plan marked full-clean, `"all"` in the category list, or
+  a profile resolving to `["all"]`. Explicitly selecting all 13 removable
+  categories stays selective and reports preserved structures.
+- **GUI preset verification**: Verification and report preparation resolve
+  `preset:` profile categories instead of ignoring them.
+- **Batch accounting**: residual-risk results are warnings only (not successes),
+  the processed-count identity includes warnings, batch verification receives
+  the requested scan mode, the CLI exits with `EXIT_WARNING` when warnings
+  exist, and the GUI presents residual-risk rows as **Needs review**. Residual
+  entries remain non-completed in the schema-v2 resume queue; summary output
+  uses `warnings` (and GUI summary adds `incomplete`) without a duplicate
+  `needs_review` key.
+- **Recursive batch layout**: recursive batches mirror the relative input
+  directory under the output directory, non-recursive batches remain flat,
+  collision suffixes stay in the destination subdirectory, and paths that would
+  escape the input root are refused.
+- **Honest scan summary**: incomplete/fallback inspections no longer claim the
+  image is clean; complete inspections distinguish zero embedded tags from
+  informational/structural/unclassified tags with the reported tag count.
+- **Masked GPS and search**: **Mask values** masks GPS coordinates, raw fields
+  and geocoded details, disables GPS copy/map/lookup actions, and excludes
+  masked sensitive values from metadata search and filters while labels remain
+  searchable.
+- **Release truth**: application/GUI/geocoding version metadata is `2.0.5`,
+  CHANGELOG dates record only repository-evidenced dates, and the 2.0.0 entry
+  lists only files evidenced by commit `0b62d5e`.
+- **Windows CI**: the Windows CI workflow is configured but its status was not
+  verified in this environment.
+
+### Phase 2 verification results
+
+- **Core/backend suite:** `PYTHONDONTWRITEBYTECODE=1 ./venv/bin/python -m pytest -p no:cacheprovider -q -rs tests --ignore=tests/gui`
+  — **465 passed, 0 failed, 0 skipped**.
+- **Desktop GUI suite (headless):** `QT_QPA_PLATFORM=offscreen PYTHONDONTWRITEBYTECODE=1 ./venv/bin/python -m pytest -p no:cacheprovider -q -rs tests/gui`
+  — **142 passed, 0 failed, 0 skipped**.
+- **Total:** **607 passed**.
+
+Environment: Linux 7.0.0-44-generic x86_64 (glibc 2.39), Python 3.12.3, Pillow 13.0.0, PySide6 6.12.1, ExifTool 12.76.
+
+Windows execution (CLI and GUI) was not run in this environment; the
+configured Windows CI workflow status remains unverified.
 
 ---
 
@@ -235,8 +285,8 @@ available in the repository during this work.
   animated WebP and multi-page TIFF.
 - **Privacy taxonomy**: person/face region data and explicit URLs are now
   classified; `PrivacyReport.ruleset_version` records the taxonomy version.
-- **Tests**: 336 non-GUI + 97 GUI tests passing on Linux at that milestone
-  (the 2.0.2 suite is 437 non-GUI + 97 GUI). Windows GUI was not executed in
+- **Tests**: historical milestone test counts were not re-run in the Phase 2
+  verification and are not reproduced here. Windows GUI was not executed in
   this environment.
 
 ### 2.0.1 completion pass
@@ -407,8 +457,9 @@ are unchanged.
   receives the green badge and success banner. Partial and remaining-data
   outcomes stay `NOT VERIFIED CLEAN`.
 - **Version**: application and GUI version bumped to `2.0.3`.
-- **Tests**: 437 non-GUI + 107 desktop GUI tests passing on Linux after this
-  pass (544 total). Windows GUI was not executed locally.
+- **Tests**: see the 2.0.5 section for the current Phase 2 verification;
+  earlier milestone counts were not re-run there. Windows GUI was not executed
+  locally.
 
 ## 2.0.2 — Independent-audit remediation
 
@@ -459,4 +510,4 @@ and report formats intact.
 - **Documentation**: README, CHANGELOG, ARCHITECTURE, METHODOLOGY, ROADMAP and
   this file were updated to describe the implemented behaviour rather than the
   older 64-frame/global-queue behaviour.
-- **Tests**: 437 non-GUI + 97 GUI tests passing on Linux after this pass.
+- **Tests**: see the 2.0.5 section for the current Phase 2 verification; the historical count for this pass was not re-run.

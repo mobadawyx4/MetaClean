@@ -266,3 +266,221 @@ def test_queue_skip_is_not_counted_as_processed(temp_dir: Path) -> None:
     assert repeat.total_found == 1
     assert repeat.skipped_queue == 1
     assert repeat.processed_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Issue 3: residual-risk counting, queue semantics, scan-mode propagation
+# ---------------------------------------------------------------------------
+def test_residual_risk_counts_as_warning_only(
+    jpeg_with_gps_and_date: Path, temp_dir: Path
+) -> None:
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "out"
+    in_dir.mkdir()
+    target = in_dir / "gps_date.jpg"
+    target.write_bytes(jpeg_with_gps_and_date.read_bytes())
+
+    summary = BatchProcessor().process_batch(
+        in_dir,
+        out_dir,
+        categories=["gps"],
+        overwrite=True,
+    )
+
+    assert summary.total_found == 1
+    assert summary.processed_count == 1
+    assert summary.success_count == 0
+    assert summary.warning_count == 1
+    assert summary.failure_count == 0
+    assert summary.incomplete_count == 0
+    assert summary.partially_cleaned_count == 1
+    assert summary.processed_count == (
+        summary.success_count + summary.warning_count + summary.failure_count
+    )
+
+    result = summary.file_results[0]
+    assert result.success is False
+    assert result.verification_state == "RESIDUAL RISK"
+    assert result.verification_outcome == "PARTIALLY CLEANED"
+    assert result.removal_status == "COMPLETED"
+    assert result.error_message is None
+
+
+def test_residual_risk_is_recorded_non_completed_for_resume(
+    jpeg_with_gps_and_date: Path, temp_dir: Path
+) -> None:
+    from modules.batch_queue import BatchQueue
+
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "out"
+    in_dir.mkdir()
+    target = in_dir / "gps_date.jpg"
+    target.write_bytes(jpeg_with_gps_and_date.read_bytes())
+    queue_path = temp_dir / "queue.json"
+    queue = BatchQueue(queue_path).load()
+
+    summary = BatchProcessor().process_batch(
+        in_dir,
+        out_dir,
+        categories=["gps"],
+        overwrite=True,
+        queue=queue,
+    )
+
+    assert summary.warning_count == 1
+    assert summary.file_results[0].success is False
+    entry = queue.entries()[0]
+    assert entry.status == "failed"
+    assert queue.is_completed(target, require_output=True) is False
+    assert queue.pending([target]) == [target]
+
+    import json
+
+    document = json.loads(queue_path.read_text(encoding="utf-8"))
+    assert document["schema_version"] == 2
+    recorded_status = document["jobs"][0]["entries"][0]["status"]
+    assert recorded_status == "failed"
+    assert recorded_status in {"completed", "failed", "cancelled"}
+
+
+def test_batch_verification_uses_requested_scan_mode(
+    jpeg_with_gps_and_date: Path, temp_dir: Path
+) -> None:
+    from modules.metadata_verifier import MetadataVerifier
+
+    class RecordingVerifier(MetadataVerifier):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls: list[dict] = []
+
+        def verify(self, *args, **kwargs):
+            self.calls.append(dict(kwargs))
+            return super().verify(*args, **kwargs)
+
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "out"
+    in_dir.mkdir()
+    target = in_dir / "gps_date.jpg"
+    target.write_bytes(jpeg_with_gps_and_date.read_bytes())
+    verifier = RecordingVerifier()
+
+    BatchProcessor(verifier=verifier).process_batch(
+        in_dir,
+        out_dir,
+        categories=["all"],
+        overwrite=True,
+        scan_mode="deep",
+    )
+
+    assert verifier.calls, "batch verification was not invoked"
+    assert verifier.calls[0].get("scan_mode") == "deep"
+
+
+# ---------------------------------------------------------------------------
+# Issue 4: recursive batch directory layout
+# ---------------------------------------------------------------------------
+def test_recursive_batch_preserves_relative_directory_layout(temp_dir: Path) -> None:
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "out"
+    (in_dir / "nested" / "deeper").mkdir(parents=True)
+    _make_image(in_dir / "top.jpg", "red")
+    _make_image(in_dir / "nested" / "one.jpg", "green")
+    _make_image(in_dir / "nested" / "deeper" / "two.jpg", "blue")
+
+    summary = BatchProcessor().process_batch(
+        in_dir, out_dir, recursive=True, overwrite=True
+    )
+
+    assert summary.total_found == 3
+    assert summary.failure_count == 0
+    assert (out_dir / "top.jpg").is_file()
+    assert (out_dir / "nested" / "one.jpg").is_file()
+    assert (out_dir / "nested" / "deeper" / "two.jpg").is_file()
+    assert not (out_dir / "one.jpg").exists()
+    assert not (out_dir / "two.jpg").exists()
+
+    layout = {}
+    for result in summary.file_results:
+        assert result.output_path is not None
+        layout[result.input_path.relative_to(in_dir).as_posix()] = (
+            result.output_path.relative_to(out_dir).as_posix()
+        )
+    assert layout == {
+        "top.jpg": "top.jpg",
+        "nested/one.jpg": "nested/one.jpg",
+        "nested/deeper/two.jpg": "nested/deeper/two.jpg",
+    }
+
+
+def test_non_recursive_batch_stays_flat(temp_dir: Path) -> None:
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "out"
+    (in_dir / "nested").mkdir(parents=True)
+    _make_image(in_dir / "top.jpg", "red")
+    _make_image(in_dir / "nested" / "inner.jpg", "green")
+
+    summary = BatchProcessor().process_batch(in_dir, out_dir, overwrite=True)
+
+    assert summary.total_found == 1
+    assert (out_dir / "top.jpg").is_file()
+    assert not (out_dir / "nested").exists()
+    assert not (out_dir / "inner.jpg").exists()
+
+
+def test_recursive_collision_suffix_stays_inside_destination_subdirectory(
+    temp_dir: Path,
+) -> None:
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "out"
+    (in_dir / "nested").mkdir(parents=True)
+    (out_dir / "nested").mkdir(parents=True)
+    _make_image(in_dir / "nested" / "photo.jpg", "green")
+    existing = out_dir / "nested" / "photo.jpg"
+    existing.write_bytes(b"existing-output")
+
+    summary = BatchProcessor().process_batch(
+        in_dir, out_dir, recursive=True, overwrite=False
+    )
+
+    assert summary.failure_count == 0
+    result = summary.file_results[0]
+    assert result.output_path == out_dir / "nested" / "photo_1.jpg"
+    assert (out_dir / "nested" / "photo_1.jpg").is_file()
+    assert not (out_dir / "photo_1.jpg").exists()
+    assert existing.read_bytes() == b"existing-output"
+
+
+def test_recursive_batch_refuses_input_outside_root(
+    temp_dir: Path, monkeypatch
+) -> None:
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "out"
+    outside_dir = temp_dir / "outside"
+    in_dir.mkdir()
+    outside_dir.mkdir()
+    ok = in_dir / "ok.jpg"
+    escape = outside_dir / "escape.jpg"
+    _make_image(ok, "red")
+    _make_image(escape, "blue")
+
+    processor = BatchProcessor()
+    monkeypatch.setattr(
+        processor,
+        "discover_images",
+        lambda *args, **kwargs: [ok, escape],
+    )
+
+    summary = processor.process_batch(
+        in_dir, out_dir, recursive=True, overwrite=True
+    )
+
+    assert summary.total_found == 2
+    assert summary.failure_count == 1
+    assert summary.success_count == 1
+    assert (out_dir / "ok.jpg").is_file()
+    assert not (out_dir / "escape.jpg").exists()
+    failed = [r for r in summary.file_results if not r.success]
+    assert len(failed) == 1
+    assert failed[0].input_path == escape
+    assert failed[0].error_message
+    assert "outside" in failed[0].error_message.lower()

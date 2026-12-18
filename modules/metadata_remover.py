@@ -381,6 +381,7 @@ class MetadataRemover:
         categories: Optional[List[str] | str] = None,
         overwrite_output: bool = False,
         profile: Optional[str] = None,
+        full_clean: Optional[bool] = None,
     ) -> RemovalResult:
         """Removes metadata from an image and writes a new output file.
 
@@ -390,6 +391,9 @@ class MetadataRemover:
             categories: Categories to remove. Ignored when ``profile`` supplies them.
             overwrite_output: Allow replacing an existing output file.
             profile: Optional sanitization profile key.
+            full_clean: Explicit full-clean marker from a reviewed plan.  Full
+                cleaning is never inferred merely because all removable
+                categories were selected individually.
         """
         try:
             in_p = safe_resolve_path(input_path, must_exist=True, role="input file")
@@ -534,6 +538,13 @@ class MetadataRemover:
                 errors=["No valid metadata categories specified for removal."],
                 profile=resolved_profile,
             )
+
+        # Full-clean semantics require an explicit signal: ``full_clean=True``,
+        # ``"all"`` in the category list, or a profile resolving to ``["all"]``
+        # (which already produces ``"all"`` in ``cat_list``).  Selecting all 13
+        # categories individually remains a selective operation.
+        if full_clean is True or "all" in cat_list:
+            cat_list = ["all"]
 
         val_res = validate_image(in_p)
         if not val_res.is_valid:

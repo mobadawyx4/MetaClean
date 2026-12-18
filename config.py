@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 # Application Info
 APP_NAME = "MetaClean"
-APP_VERSION = "2.0.4"
+APP_VERSION = "2.0.5"
 APP_DESCRIPTION = "Comprehensive Image Metadata Scanner, Privacy Risk Analyzer, and Sanitizer CLI"
 
 # Exit Codes

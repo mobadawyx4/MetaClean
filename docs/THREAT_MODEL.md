@@ -1,10 +1,10 @@
 # MetaClean Threat Model
 
-This document defines the assets MetaClean protects, the adversaries it considers, the trust boundaries it crosses, and the mitigations implemented in version 2.0.
+This document defines the assets MetaClean protects, the adversaries it considers, the trust boundaries it crosses, and the mitigations implemented in version 2.0.5.
 
 ## 1. Scope
 
-MetaClean is a local, offline command-line tool. It reads untrusted image files, reports what metadata they contain, writes a sanitized copy, and verifies the result.
+MetaClean is a local application with a command-line interface and an optional desktop GUI. It reads untrusted image files, reports what metadata they contain, writes a sanitized copy, and verifies the result. Reverse geocoding in the GUI is disabled by default and, when explicitly enabled and confirmed, sends only latitude/longitude to OpenStreetMap Nominatim.
 
 ### In scope
 
@@ -20,7 +20,7 @@ MetaClean is a local, offline command-line tool. It reads untrusted image files,
 - Steganography and arbitrary pixel-level encoding.
 - Visible sensitive content (faces, documents, screenshots).
 - Compromised operating system or ExifTool binary.
-- Network interception (the tool performs no network access).
+- Network interception during normal operation (the tool performs no automatic network access; optional GUI reverse geocoding is opt-in and per-request confirmed).
 - Side-channel attacks against the host.
 
 ## 2. Assets
@@ -73,7 +73,7 @@ MetaClean is a local, offline command-line tool. It reads untrusted image files,
 | T4 | Batch pulls in files outside the target | Symlink inside input directory | Symlinks skipped by default; opt-in `--follow-symlinks` | Medium (user opt-in) |
 | T5 | Batch re-processes its own output | Output nested under input | Output directory excluded from discovery | Low |
 | T6 | Command injection via filename | Filename containing shell metacharacters | Argument-list subprocess calls; `--` before paths; no shell | Low |
-| T7 | Terminal escape injection | Metadata containing ANSI/control bytes | Values stringified and length-limited; `_safe_preview` hex for binary; no control-byte pass-through in reports | Medium |
+| T7 | Terminal escape injection | Metadata containing ANSI/control bytes | Values stringified, length-limited and escaped at CLI/GUI/report output boundaries by the display-sanitisation helpers; binary previews use hex; no control-byte pass-through | Medium |
 | T8 | HTML/JS injection in report | Metadata containing `<script>` | `html.escape` on every rendered value; no external assets | Low |
 | T9 | Spreadsheet formula injection | Metadata beginning with `=`, `+`, `-`, `@` | `_csv_safe` prefixes a single quote | Low |
 | T10 | Unredacted report leak | User exports with `--no-redact` | Redacted by default; explicit opt-in; warning and TTY confirmation | Medium (deliberate) |
@@ -93,7 +93,7 @@ MetaClean is a local, offline command-line tool. It reads untrusted image files,
 | Never execute metadata | No `eval`, `exec`, templates, or shell interpolation |
 | Safe subprocess use | `exiftool_backend` builds argv lists with `--` |
 | Preserve uncommitted work | Tool only writes to explicit output paths |
-| No hidden network activity | No HTTP/socket imports in the codebase |
+| No hidden network activity | No telemetry or automatic requests; only the optional, explicitly confirmed reverse-geocoding lookup in the GUI uses the network |
 | Deterministic reports | Fixed scoring constants; no random values in scan output |
 
 ## 7. Assumptions

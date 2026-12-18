@@ -1,6 +1,6 @@
 # MetaClean Roadmap
 
-This roadmap maps the current MetaClean 2.0.0 codebase against the long-term
+This roadmap maps the current MetaClean 2.0.5 codebase against the long-term
 product direction. It is evidence-based: every status below cites the module or
 file that implements (or fails to implement) the capability.
 
@@ -8,10 +8,15 @@ Scope is deliberately unchanged: **image metadata and privacy only**. This
 roadmap does not add PDF/Office/audio/video handling, cloud uploads, telemetry,
 or AI-for-marketing.
 
-- Audit baseline: `8425a07` (branch `main`), working tree clean at audit time.
-- Test baseline: **383 passing** (`pytest tests`), including **96 GUI tests**
-  under `QT_QPA_PLATFORM=offscreen`. The README's "369 / 82" figure is stale.
-- Platform baseline: Linux `xcb` + Qt offscreen. Windows/macOS not verified.
+- Original audit baseline: `8425a07` (branch `main`); status refreshed for
+  MetaClean 2.0.5.
+- Test baseline: Phase 2 verification results are recorded in
+  [`README.md` §17](../README.md#17-testing) and
+  [`REMAINING_WORK_STATUS.md`](REMAINING_WORK_STATUS.md) with the exact
+  commands and environment.
+- Platform baseline: Linux with Qt offscreen in Phase 2. The repository
+  configures Windows CI jobs, but their status was not verified; macOS is not
+  supported.
 
 ## Status legend
 
@@ -37,7 +42,7 @@ or AI-for-marketing.
 | Independent verification | **Implemented** | `modules/metadata_verifier.py` (`verify`, `_decide_outcome`); `main.py verify`; GUI Verification page | — |
 | Before/after comparison | **Implemented** | `modules/comparison.py`; `metadata_verifier.verify(original_path=...)`; CLI `verify --original`; `metaclean_gui/pages/verification.py`; report integration in `report_generator.py` | — |
 | Cleaning preview (read-only "what will be removed") | **Implemented (2.0.2)** | `modules/cleaning_plan.py`; `clean --dry-run`; `plan --image ... --save`; `plan --execute`; GUI Cleaner preview; `tests/test_cleaning_plan.py`, `tests/test_cli.py` | Plan describes categories/structures rather than per-tag byte estimates |
-| Saved presets / user profiles | **Missing** | Profiles are fixed in `modules/sanitizer_profiles.py`; custom categories are selected per run in the GUI | Custom category sets are not named, persisted, exported, or imported; `metaclean_gui/settings.py` stores only theme, output dir, scan mode, geocoding |
+| Saved presets / user profiles | **Implemented (2.0.1)** | `modules/presets.py`; CLI `preset` command; GUI Settings preset editor; preset selection in Scanner/Cleaner/Batch/Verification paths via `preset:` profile keys | Presets store a name, description and cleaning categories only; they do not bundle scan mode or report format |
 | Undo / restore last clean | **Missing** | Cleaning writes a new file; originals are preserved | No managed restore point or operation journal |
 
 ### 1.2 Detection, risk, and recommendations
@@ -50,7 +55,7 @@ or AI-for-marketing.
 | Deep container / consistency analysis | **Implemented** | `modules/file_analyzer.py` (`CONFIRMED`/`SUSPICIOUS`/`INFORMATIONAL`) | No entropy/structure map, no per-segment table, no steganography (out of scope) |
 | Actionable recommendations | **Partially implemented** | `privacy_analyzer` emits per-finding `recommendation`/`explanation`; GUI shows them in Scanner | No ranked remediation plan, no "clean this profile to reach score X" projection, no rule version surfaced |
 | Labeled real-world corpus evaluation | **Missing** | Tests use synthetic fixtures (`tests/conftest.py`) | No benchmark of precision/recall against real camera/phone files |
-| Rule versioning / explainability version stamp | **Missing** | Constants in `modules/privacy_analyzer.py` | Reports do not record a taxonomy version, so score drift across releases is untraceable |
+| Rule versioning / explainability version stamp | **Implemented (2.0.1)** | `RISK_RULESET_VERSION` in `modules/privacy_analyzer.py`; `ruleset_version` carried in `PrivacyReport`, reports and audit manifests | No published rule changelog yet; score drift is traceable by version but changes are not yet enumerated |
 
 ### 1.3 Batch, queue, and automation
 
@@ -78,8 +83,8 @@ or AI-for-marketing.
 
 | Capability | Status | Evidence | Gap |
 | --- | --- | --- | --- |
-| Linux CLI + GUI | **Implemented / Tested on Linux** | `install.sh`, `run.sh`, `run-gui.sh`; GUI verified on `xcb`; 383 tests pass | — |
-| Windows CLI/GUI | **Partially implemented / Not yet verified** | `install.ps1`, `run.ps1`, `run-gui.ps1`; Windows-aware paths in `modules/image_validator.py` | No Windows CI run, no GUI verification, no packaged installer; README states GUI untested |
+| Linux CLI + GUI | **Implemented / Tested on Linux** | `install.sh`, `run.sh`, `run-gui.sh`; core and headless GUI suites pass in the Phase 2 Linux environment (see README §17) | — |
+| Windows CLI/GUI | **Partially implemented / Not yet verified** | `install.ps1`, `run.ps1`, `run-gui.ps1`; Windows-aware paths in `modules/image_validator.py`; Windows CI jobs configured in `.github/workflows/ci.yml` | Windows CI workflow results were not verified in this environment; no GUI verification here; no packaged installer |
 | macOS support | **Missing** | No scripts, no CI, no documented prerequisites | — |
 | Dependency management | **Partially implemented** | `requirements.txt` (`pillow>=10`), `requirements-gui.txt` (`PySide6-Essentials>=6.8,<7`) | No lockfile, no hash pinning, no reproducible build |
 | Distribution / packaging | **Partially implemented** | Shell/PowerShell installers; `gui_main.py` entry point | No PyPI package, PyInstaller/NSIS bundle, signed binaries, auto-update, or release artifacts |
@@ -95,9 +100,9 @@ or AI-for-marketing.
 | Untrusted-value handling (no eval/shell) | **Implemented** | `modules/exiftool_backend.py`; `docs/THREAT_MODEL.md §5` | — |
 | Resource limits | **Implemented** | `config.py` (`MAX_FILE_SIZE_BYTES`, `MAX_IMAGE_PIXELS`, `SUBPROCESS_TIMEOUT_SECONDS`, `MAX_BATCH_FILES`) | No pre-flight free-disk check (`docs/THREAT_MODEL.md §9`) |
 | Dependency / binary integrity | **Missing** | ExifTool is discovered on `PATH`; dependencies are lower-bounded | No signature/hash verification of ExifTool, no SBOM, no dependency audit in CI |
-| Fuzzing / adversarial corpus | **Missing** | Tests are deterministic synthetic fixtures | No fuzz targets for parser, container analyzer, or report encoders |
-| Documentation set | **Implemented** | `README.md`, `docs/ARCHITECTURE.md`, `METHODOLOGY.md`, `THREAT_MODEL.md`, `GUI.md`, `DEVELOPMENT_PLAN.md`, `REMAINING_WORK_STATUS.md` | Stale test counts; no `CHANGELOG`, `CONTRIBUTING`, `SECURITY.md`, or CI badges |
-| Release management | **Partially implemented** | Git tags/releases exist in history | No changelog, no semver policy, no automated release notes, no reproducible artifacts |
+| Fuzzing / adversarial corpus | **Partially implemented (2.0.1)** | `tests/test_adversarial_corpus.py` deterministic malformed and mutated container corpus; bounded fuzzing tests | No coverage-guided fuzz targets for parser, container analyzer, or report encoders |
+| Documentation set | **Implemented** | `README.md`, `docs/ARCHITECTURE.md`, `METHODOLOGY.md`, `THREAT_MODEL.md`, `GUI.md`, `DEVELOPMENT_PLAN.md`, `REMAINING_WORK_STATUS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md` | No CI status badges; Windows CI results unverified |
+| Release management | **Partially implemented** | Git tags/releases and `CHANGELOG.md` exist in history | No automated release notes, no reproducible signed artifacts, and historical 2.0.1/2.0.2 dates are not recorded in repository history |
 
 ---
 
@@ -108,15 +113,18 @@ independently shippable.
 
 ### Milestone 1 — Truthful baseline and cross-platform proof (highest priority)
 
-1. Correct the stale test counts in `README.md` and `docs/GUI.md`
-   (383 total / 96 GUI at audit time).
-2. Add CI (GitHub Actions matrix: Ubuntu, Windows, macOS) running
-   `pytest tests` and `pytest tests/gui` with `QT_QPA_PLATFORM=offscreen`.
-3. Verify the GUI on Windows and record the result; add macOS launch
-   instructions or explicitly declare it unsupported.
-4. Add `CHANGELOG.md`, `SECURITY.md`, and a semver/version policy.
+1. Test counts in `README.md`, this roadmap and `REMAINING_WORK_STATUS.md`
+   are limited to the Phase 2 verification run (exact command and environment
+   stated there); historical unverified counts were removed.
+2. `.github/workflows/ci.yml` configures Ubuntu and Windows test jobs plus
+   separate Linux and Windows offscreen GUI jobs.
+3. The Windows CI workflow results were not verified in this environment;
+   Windows GUI execution remains unverified. macOS is declared unsupported.
+4. `CHANGELOG.md`, `SECURITY.md` and `CONTRIBUTING.md` exist; release metadata
+   is version-consistent at `2.0.5`.
 
-**Exit criteria:** every platform claim in the docs is backed by a green CI run.
+**Remaining exit criterion:** confirm a green CI run on every supported
+platform and record the result.
 
 ### Milestone 2 — Cleaning preview and undo-safe workflow
 

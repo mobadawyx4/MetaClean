@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import config
 from modules.image_validator import validate_image
 from modules.metadata_remover import MetadataRemover, validate_categories
 from modules.metadata_scanner import MetadataScanner
@@ -99,6 +100,64 @@ def test_removal_existing_output_without_overwrite(jpeg_with_exif: Path, temp_di
     )
     assert res.success is False
     assert any("already exists" in err for err in res.errors)
+
+
+def test_remover_full_clean_with_resolved_categories_uses_all(
+    jpeg_with_gps_and_date: Path, temp_dir: Path
+) -> None:
+    """An explicit full-clean signal must use the full-clean path.
+
+    The cleaning plan stores 13 resolved categories plus ``is_full_clean``.
+    Passing only the resolved list must not silently downgrade the operation
+    to selective removal; the caller supplies the explicit marker.
+    """
+    resolved_categories = [
+        key for key in config.METADATA_CATEGORIES if key != "all"
+    ]
+    out_path = temp_dir / "full_clean_resolved.jpg"
+
+    res = MetadataRemover().clean(
+        input_path=jpeg_with_gps_and_date,
+        output_path=out_path,
+        categories=resolved_categories,
+        full_clean=True,
+        overwrite_output=True,
+    )
+
+    assert res.success is True, res.errors
+    assert res.categories_requested == ["all"]
+    assert not res.preserved_categories
+    assert not any("Selective metadata removal" in warning for warning in res.warnings)
+    if res.method_used == "exiftool_lossless":
+        assert "-all=" in res.exiftool_args
+    assert out_path.exists()
+
+
+def test_remover_explicit_all_thirteen_categories_stays_selective(
+    jpeg_with_gps_and_date: Path, temp_dir: Path
+) -> None:
+    """Explicitly selecting all 13 categories must stay selective.
+
+    Full-clean semantics require an explicit signal (``full_clean=True``,
+    ``"all"`` in the category list, or a profile resolving to ``["all"]``).
+    """
+    resolved_categories = [
+        key for key in config.METADATA_CATEGORIES if key != "all"
+    ]
+    out_path = temp_dir / "explicit_thirteen_selective.jpg"
+
+    res = MetadataRemover().clean(
+        input_path=jpeg_with_gps_and_date,
+        output_path=out_path,
+        categories=resolved_categories,
+        overwrite_output=True,
+    )
+
+    assert res.success is True, res.errors
+    assert res.categories_requested == resolved_categories
+    assert any("Selective metadata removal" in warning for warning in res.warnings)
+    if res.method_used == "exiftool_lossless":
+        assert "-all=" not in res.exiftool_args
 
 
 def test_validate_categories_helper() -> None:

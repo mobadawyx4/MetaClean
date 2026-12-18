@@ -582,3 +582,178 @@ def test_temp_dir_uses_platform_standard_paths(qapp) -> None:
     base = _private_cache_base()
     assert base.is_absolute()
     assert base.name == "metaclean"
+
+
+def test_batch_residual_risk_always_presents_needs_review() -> None:
+    residual = _result(
+        success=False,
+        removal_status="COMPLETED",
+        verification_state="RESIDUAL RISK",
+        verification_outcome="PARTIALLY CLEANED",
+    )
+    residual_verified_outcome = _result(
+        success=False,
+        removal_status="COMPLETED",
+        verification_state="RESIDUAL RISK",
+        verification_outcome="VERIFIED CLEAN",
+    )
+    assert services.batch_file_status(residual) == "Needs review"
+    assert services.batch_file_status(residual_verified_outcome) == "Needs review"
+
+
+def test_batch_summary_dict_exposes_warnings_and_incomplete_only() -> None:
+    summary = BatchSummary(warning_count=2, incomplete_count=3)
+    data = services.batch_summary_dict(summary)
+    assert data["warnings"] == 2
+    assert data["incomplete"] == 3
+    assert "needs_review" not in data
+
+
+# ---------------------------------------------------------------------------
+# Issue 6: Mask values must also cover the GPS card and search filtering
+# ---------------------------------------------------------------------------
+def _open_scanner_scan(window, qapp, path: Path):
+    window.navigate("scanner")
+    page = window.pages["scanner"]
+    page.load_paths([str(path)], auto_scan=True)
+    wait_until_idle(window.controller)
+    process_events(qapp)
+    return page
+
+
+def test_gps_card_masks_values_geocode_and_blocks_actions(
+    window, qapp, monkeypatch, jpeg_with_gps_and_date: Path
+) -> None:
+    import metaclean_gui.widgets.metadata_view as metadata_view
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QApplication
+    from metaclean_gui.geocoding import GeocodeResult
+
+    page = _open_scanner_scan(window, qapp, jpeg_with_gps_and_date)
+    panel = page.metadata_panel
+    card = panel.gps_card
+    card.details_toggle.click()
+    process_events(qapp)
+    original_coords = card.compact_rows["Coordinates"].text()
+    assert "37.774" in original_coords
+
+    window.settings.set_geocoding_enabled(True)
+    card.refresh_geocoding_availability()
+    result = GeocodeResult(
+        display_name="1 Example Street, Testville, Testland",
+        city="Testville",
+        region="Test Region",
+        country="Testland",
+        postcode="12345",
+        precision="Street-level (provider-reported)",
+        precision_detail="Provider-reported address; treat as approximate.",
+    )
+    calls = {"geocode": 0, "open": 0}
+    card.confirmer = lambda *args, **kwargs: True
+
+    def fake_geocode(lat, lon):
+        calls["geocode"] += 1
+        return result
+
+    monkeypatch.setattr(metadata_view, "reverse_geocode", fake_geocode)
+    card._lookup_location()
+    assert wait_for(lambda: card._geo_runner is None, 10000)
+    process_events(qapp)
+    assert "Testville" in card.location_label.text()
+    assert card.lookup_button.isEnabled() is True
+
+    def fake_open(url):
+        calls["open"] += 1
+        return True
+
+    monkeypatch.setattr(QDesktopServices, "openUrl", staticmethod(fake_open))
+    QApplication.clipboard().setText("sentinel")
+    panel.mask_sensitive.setChecked(True)
+    process_events(qapp)
+
+    assert "37.774" not in card.compact_rows["Coordinates"].text()
+    assert "hidden" in card.compact_rows["Coordinates"].text()
+    for label in card._rows.values():
+        assert "37.774" not in label.text()
+        assert "122.419" not in label.text()
+        assert "hidden" in label.text() or label.text() in ("—", "")
+    for label in (card.location_label, card.precision_label, card.geo_status):
+        assert "Testville" not in label.text()
+        assert "37.774" not in label.text()
+    assert card.copy_coords_button.isEnabled() is False
+    assert card.open_map_button.isEnabled() is False
+    assert card.lookup_button.isEnabled() is False
+
+    before = calls["geocode"]
+    card._copy_coords()
+    card._open_map()
+    card._lookup_location()
+    process_events(qapp)
+    assert QApplication.clipboard().text() == "sentinel"
+    assert calls["open"] == 0
+    assert calls["geocode"] == before
+
+    panel.mask_sensitive.setChecked(False)
+    process_events(qapp)
+    assert card.compact_rows["Coordinates"].text() == original_coords
+    assert "Testville" in card.location_label.text()
+    assert "Street-level" in card.precision_label.text()
+    assert "37.774" in card._rows["Latitude (decimal)"].text()
+    assert card.copy_coords_button.isEnabled() is True
+    assert card.open_map_button.isEnabled() is True
+    assert card.lookup_button.isEnabled() is True
+
+
+def test_masked_search_excludes_sensitive_values_but_keeps_names(
+    window, qapp, tmp_path: Path
+) -> None:
+    from PIL import Image
+
+    image_path = tmp_path / "masked_search.jpg"
+    image = Image.new("RGB", (48, 36), (30, 90, 140))
+    exif = image.getexif()
+    exif[0x013B] = "MASKED_AUTHOR_TOKEN_98765"
+    image.save(image_path, "JPEG", exif=exif)
+
+    page = _open_scanner_scan(window, qapp, image_path)
+    panel = page.metadata_panel
+    panel.set_technical_visible(True)
+    process_events(qapp)
+    token = "MASKED_AUTHOR_TOKEN_98765"
+
+    panel.search.setText(token)
+    process_events(qapp)
+    assert panel.model.filtered_rows() > 0
+    author = next(
+        card for card in panel._section_cards if card.section.key == "author"
+    )
+    assert author.isVisible() is True
+
+    panel.mask_sensitive.setChecked(True)
+    process_events(qapp)
+    assert panel.model.filtered_rows() == 0
+    assert author.isVisible() is False
+
+    panel.search.setText("Artist")
+    process_events(qapp)
+    assert panel.model.filtered_rows() > 0
+    assert author.isVisible() is True
+    matching = [
+        row for row in author._rows
+        if row.prop.raw_name == "Artist" and row.is_matched()
+    ]
+    assert matching
+    assert token not in matching[0].value_label.text()
+    assert "hidden" in matching[0].value_label.text()
+
+    # The table model itself must re-apply its search when masking changes.
+    panel.search.clear()
+    process_events(qapp)
+    panel.mask_sensitive.setChecked(False)
+    process_events(qapp)
+    panel.model.set_search(token)
+    assert panel.model.filtered_rows() > 0
+    panel.model.set_mask_sensitive(True)
+    assert panel.model.filtered_rows() == 0
+    panel.model.set_search("Artist")
+    assert panel.model.filtered_rows() > 0

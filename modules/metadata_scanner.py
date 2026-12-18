@@ -208,6 +208,31 @@ class ScanResult:
         return []
 
 
+def metadata_summary_message(scan: ScanResult) -> Optional[str]:
+    """Returns an honest summary when no privacy metadata category was detected.
+
+    Returns ``None`` when any configured metadata category was detected, so
+    callers only use this for the "nothing found" branch.  An incomplete
+    inspection never claims cleanliness; a complete inspection distinguishes
+    truly empty files from files that contain only informational, structural or
+    unclassified tags.
+    """
+    if any(cat.detected for cat in scan.categories.values()):
+        return None
+    if not scan.inspection_complete:
+        return (
+            "Metadata inspection was incomplete with the available backend; "
+            "this scan cannot confirm the file is free of embedded metadata."
+        )
+    if scan.total_embedded_tags == 0:
+        return "No embedded metadata found. Image is clean."
+    return (
+        "No privacy metadata categories were detected; "
+        f"{scan.total_embedded_tags} informational, structural or unclassified "
+        "tag(s) were reported."
+    )
+
+
 class MetadataScanner:
     """Extracts, categorizes, and audits image metadata."""
 
