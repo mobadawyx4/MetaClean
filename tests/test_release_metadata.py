@@ -19,7 +19,7 @@ def test_versions_are_consistent_for_release() -> None:
 
 def test_changelog_records_only_evidenced_release_dates() -> None:
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert "## [2.0.5] — Unreleased" in text
+    assert "## [2.0.5] — 2026-12-20" in text
     assert "## [2.0.4] — 2026-12-06" in text
     assert "## [2.0.3] — 2026-12-05" in text
     assert "## [2.0.2] — date not recorded in repository history" in text

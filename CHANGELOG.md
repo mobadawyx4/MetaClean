@@ -4,7 +4,7 @@ All notable changes to MetaClean are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic
 versioning.
 
-## [2.0.5] — Unreleased
+## [2.0.5] — 2026-12-20
 
 This is a correctness release. It fixes cases where cleaning, verification,
 batch reporting, scan summaries, and masked GUI views could overstate or leak

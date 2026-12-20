@@ -55,9 +55,9 @@ def build_sample_image(path: Path) -> None:
     exif[0x8769] = {0x9003: "2026:06:15 14:30:00"}
     exif[0x8825] = {
         0x0001: "N",
-        0x0002: (Fraction(37, 1), Fraction(46, 1), Fraction(2976, 100)),
-        0x0003: "W",
-        0x0004: (Fraction(122, 1), Fraction(25, 1), Fraction(984, 100)),
+        0x0002: (Fraction(0, 1), Fraction(0, 1), Fraction(100, 100)),
+        0x0003: "E",
+        0x0004: (Fraction(0, 1), Fraction(0, 1), Fraction(200, 100)),
     }
     image.save(path, "JPEG", exif=exif, quality=90)
 

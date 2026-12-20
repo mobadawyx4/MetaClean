@@ -13,11 +13,11 @@ replaces, patches or bypasses backend logic; it calls the same modules that
 
 | Scanner: compact results | Cleaner: cleaning plan | Reports: original summary |
 | --- | --- | --- |
-| ![Scanner](images/scanner-redesign-dark-compact.png) | ![Cleaner](images/gui-2.0.4-cleaner.png) | ![Reports](images/reports-original-design-final.png) |
+| ![Scanner](images/scanner-redesign-dark-compact.png) | ![Cleaner](images/gui-2.0.5-cleaner.png) | ![Reports](images/reports-original-design-final.png) |
 
-Additional 2.0.4 page captures (retained from the 2.0.4 documentation set): [Dashboard](images/gui-2.0.4-dashboard.png),
-[Batch Processing](images/gui-2.0.4-batch.png) and
-[Settings](images/gui-2.0.4-settings.png).
+Additional 2.0.5 page captures: [Dashboard](images/gui-2.0.5-dashboard.png),
+[Batch Processing](images/gui-2.0.5-batch.png) and
+[Settings](images/gui-2.0.5-settings.png).
 
 ---
 

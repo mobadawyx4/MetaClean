@@ -1,8 +1,8 @@
-"""Capture genuine MetaClean 2.0.4 application screenshots.
+"""Capture genuine MetaClean 2.0.5 application screenshots.
 
 Run with ``QT_QPA_PLATFORM=offscreen``.  The script drives the real MainWindow,
 performs real scans and plan generation through the configured backend, and
-saves the rendered window.  No mockups or synthetic UI are produced.
+saves the rendered window.  The sample image uses fictional metadata only.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from metaclean_gui.main_window import MainWindow  # noqa: E402
 from metaclean_gui.settings import Settings  # noqa: E402
 
 OUT = ROOT / "docs" / "images"
-WORK = Path("/tmp/opencode/metaclean-2.0.4-screenshots")
+WORK = Path("/tmp/opencode/metaclean-2.0.5-screenshots")
 
 
 def process(app: QApplication, rounds: int = 5) -> None:
@@ -86,9 +86,9 @@ def build_sample_image(path: Path) -> None:
     }
     exif[0x8825] = {
         0x0001: "N",
-        0x0002: (Fraction(37, 1), Fraction(46, 1), Fraction(2976, 100)),
-        0x0003: "W",
-        0x0004: (Fraction(122, 1), Fraction(25, 1), Fraction(984, 100)),
+        0x0002: (Fraction(0, 1), Fraction(0, 1), Fraction(100, 100)),
+        0x0003: "E",
+        0x0004: (Fraction(0, 1), Fraction(0, 1), Fraction(200, 100)),
         0x0006: Fraction(15, 1),
     }
     image.save(path, "JPEG", exif=exif, quality=92)
@@ -130,7 +130,7 @@ def main() -> None:
     # Dashboard: real session counters and clean empty state.
     window.navigate("dashboard")
     process(app)
-    grab("gui-2.0.4-dashboard.png")
+    grab("gui-2.0.5-dashboard.png")
 
     # Scanner: a real scan of the sample image.
     window.navigate("scanner")
@@ -139,7 +139,7 @@ def main() -> None:
     wait_idle(window.controller)
     process(app)
     scroll_to(page, page.risk_card)
-    grab("gui-2.0.4-scanner.png")
+    grab("gui-2.0.5-scanner.png")
 
     # Privacy Cleaner: automatic analysis plus the deterministic plan preview.
     window.navigate("cleaner")
@@ -148,14 +148,14 @@ def main() -> None:
     wait_until(lambda: page._source_scan_runner is None and page._plan is not None)
     process(app)
     scroll_to(page, page.preview)
-    grab("gui-2.0.4-cleaner.png")
+    grab("gui-2.0.5-cleaner.png")
 
     # Batch Processing: configuration and empty state.
     window.navigate("batch")
     window.clean_group_button.clearFocus()
     window.operation_bar.set_idle()
     process(app)
-    grab("gui-2.0.4-batch.png")
+    grab("gui-2.0.5-batch.png")
 
     # Reports: a real redacted JSON preview.
     window.navigate("reports")
@@ -168,14 +168,14 @@ def main() -> None:
     wait_idle(window.controller)
     process(app)
     scroll_to(page, page.summary_card)
-    grab("gui-2.0.4-reports.png")
+    grab("gui-2.0.5-reports.png")
 
     # Settings: appearance, defaults and runtime information.
     window.navigate("settings")
     window.clean_group_button.clearFocus()
     window.operation_bar.set_idle()
     process(app)
-    grab("gui-2.0.4-settings.png")
+    grab("gui-2.0.5-settings.png")
 
     window.close()
     process(app)

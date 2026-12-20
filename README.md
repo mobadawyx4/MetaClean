@@ -26,7 +26,7 @@ The GUI and CLI share the same backend modules. The CLI remains the authoritativ
 
 The latest desktop redesign uses graphite surfaces, a warm amber accent, grouped sidebar navigation, a stepped workflow strip, and rounded cards in both themes.
 
-![MetaClean desktop dashboard in dark theme](docs/images/gui-2.0.4-dashboard.png)
+![MetaClean desktop dashboard in dark theme](docs/images/gui-2.0.5-dashboard.png)
 
 *MetaClean Desktop — dark theme dashboard populated with real session data.*
 
@@ -111,17 +111,17 @@ MetaClean is a cybersecurity graduation project focused on the metadata that cam
 
 ## 5. Screenshots
 
-All screenshots below are captured from the running desktop application, not mockups or generated illustrations. The sample image uses fictional camera and author values.
+All screenshots below are captured from the running desktop application, not mockups or generated illustrations. The sample image uses fictional camera, author and GPS values.
 
-### Application pages (2.0.4 captures)
+### Application pages (2.0.5 captures)
 
 | Dashboard | Metadata Scanner |
 | --- | --- |
-| ![Dashboard with real session counters](docs/images/gui-2.0.4-dashboard.png) | ![Scanner with a real privacy-risk summary](docs/images/gui-2.0.4-scanner.png) |
+| ![Dashboard with real session counters](docs/images/gui-2.0.5-dashboard.png) | ![Scanner with a real privacy-risk summary](docs/images/gui-2.0.5-scanner.png) |
 | **Privacy Cleaner** | **Batch Processing** |
-| ![Cleaner with an automatic cleaning plan](docs/images/gui-2.0.4-cleaner.png) | ![Batch processing setup and empty state](docs/images/gui-2.0.4-batch.png) |
+| ![Cleaner with an automatic cleaning plan](docs/images/gui-2.0.5-cleaner.png) | ![Batch processing setup and empty state](docs/images/gui-2.0.5-batch.png) |
 | **Reports** | **Settings** |
-| ![Reports with a real redacted JSON preview](docs/images/gui-2.0.4-reports.png) | ![Settings appearance and defaults](docs/images/gui-2.0.4-settings.png) |
+| ![Reports with a real redacted JSON preview](docs/images/gui-2.0.5-reports.png) | ![Settings appearance and defaults](docs/images/gui-2.0.5-settings.png) |
 
 ### Scanner results at a glance
 
