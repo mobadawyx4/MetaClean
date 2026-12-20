@@ -91,7 +91,7 @@ class AboutPage(BasePage):
             "Ctrl+V — Paste image from clipboard (actual image data only).",
             "Ctrl+R — Scan or verify, depending on the active page.",
             "Ctrl+Shift+S — Export/save report from the Reports page.",
-            "Ctrl+1 … Ctrl+8 — Navigate between application pages.",
+            "Ctrl+1 … Ctrl+9 — Navigate between application pages.",
         ):
             shortcuts.body.addWidget(label(f"• {text}", "muted", wrap=True))
         self.add(shortcuts)

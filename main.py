@@ -58,6 +58,22 @@ from modules.report_generator import (
     export_report,
 )
 from modules.sanitizer_profiles import PROFILES, describe_profiles, get_profile
+from modules.share_check import (
+    SAFE_COPY_RESIDUAL_RISK,
+    SAFE_COPY_UNVERIFIED,
+    SAFE_COPY_VERIFIED_CLEAN,
+    ShareCheckError,
+    SafeCopyResult,
+    assessment_to_dict,
+    assess_image,
+    prepare_safe_copy,
+    safe_copy_to_dict,
+)
+from modules.share_check_profiles import (
+    MODE_CHOICES,
+    PLATFORMS,
+    resolve_profile,
+)
 
 
 # =====================================================================
@@ -1561,6 +1577,165 @@ def handle_info(args: argparse.Namespace) -> int:
 
 
 # =====================================================================
+# Command: SHARE CHECK
+# =====================================================================
+def _safe_copy_exit_code(result: SafeCopyResult) -> int:
+    """Maps a Share Check safe-copy result to the stable CLI exit codes."""
+    if result.state == SAFE_COPY_VERIFIED_CLEAN and result.original_unchanged:
+        return config.EXIT_SUCCESS
+    if result.state == SAFE_COPY_RESIDUAL_RISK:
+        return config.EXIT_WARNING
+    return config.EXIT_FAIL
+
+
+def _print_share_assessment(assessment) -> None:
+    profile = assessment.profile
+    out(f"\n{Colors.BOLD}Target File:{Colors.RESET} {sanitize_text(assessment.image_path, limit=500)}")
+    out(f"{Colors.BOLD}Platform / mode:{Colors.RESET} {sanitize_text(profile.platform, limit=120)} / "
+        f"{sanitize_text(profile.mode, limit=120)}")
+    out(f"{Colors.BOLD}Profile status:{Colors.RESET} {sanitize_text(profile.status, limit=120)}")
+    out(f"{Colors.BOLD}Heuristic privacy score:{Colors.RESET} {assessment.privacy_score}/100 "
+        f"({assessment.overall_risk}) — additive rule-based score, not a probability.")
+    out(f"{Colors.BOLD}Verdict:{Colors.RESET} {assessment.verdict}")
+
+    out(f"\n{Colors.BOLD}Sensitive categories present ({len(assessment.sensitive_categories)}):{Colors.RESET}")
+    if not assessment.sensitive_categories:
+        out("  None detected by the local scan.")
+    for category in assessment.sensitive_categories:
+        out(
+            f"  • {sanitize_text(category.label, limit=160)} — {category.count} field(s), "
+            f"highest risk: {category.highest_risk}"
+        )
+        for finding in category.findings:
+            out(
+                f"      - {sanitize_text(finding.tag_name, limit=120)} "
+                f"[{finding.risk_level}]: {finding.value_preview}"
+            )
+
+    if assessment.measured_profile:
+        out(f"\n{Colors.BOLD}Receiver exposure (measured profile):{Colors.RESET}")
+        for exposure in assessment.receiver_exposures:
+            out(
+                f"  • {sanitize_text(exposure.label, limit=160)} — {exposure.behavior}: "
+                f"{sanitize_text(exposure.prediction, limit=300)}"
+            )
+            out(f"      {Colors.DIM}{sanitize_text(exposure.basis, limit=300)}{Colors.RESET}")
+    else:
+        out(f"\n{Colors.BOLD}Receiver exposure:{Colors.RESET} not measured yet — no prediction is made.")
+
+    if assessment.limitations:
+        out(f"\n{Colors.YELLOW}{Colors.BOLD}Scan limitations:{Colors.RESET}")
+        for limitation in assessment.limitations:
+            out(f"  ! {sanitize_text(limitation, limit=500)}")
+
+    out(f"\n{Colors.BOLD}Share Check rules:{Colors.RESET}")
+    for rule in assessment.copy_rules:
+        out(f"  • {rule}")
+    out(f"{Colors.DIM}Sensitive values are masked in this output.{Colors.RESET}")
+
+
+def _print_safe_copy_result(result: SafeCopyResult) -> None:
+    out(f"\n{Colors.BOLD}Safe copy (maximum profile):{Colors.RESET} {result.state}")
+    if result.output_path is not None:
+        out(f"{Colors.BOLD}Output file:{Colors.RESET} {sanitize_text(result.output_path, limit=500)}")
+    else:
+        out(f"{Colors.BOLD}Output file:{Colors.RESET} none — no safe copy was created.")
+    out(f"{Colors.BOLD}Original unchanged:{Colors.RESET} {'yes' if result.original_unchanged else 'NO'}")
+    if result.reason:
+        out(f"{Colors.BOLD}Details:{Colors.RESET} {sanitize_text(result.reason, limit=800)}")
+    if result.method_used:
+        out(f"{Colors.BOLD}Method:{Colors.RESET} {sanitize_text(result.method_used, limit=120)}")
+    if result.output_created:
+        out(f"{Colors.BOLD}Bytes saved:{Colors.RESET} {result.bytes_saved:,}")
+    for reason in result.residual_reasons:
+        out(f"  {Colors.YELLOW}! {sanitize_text(reason, limit=500)}{Colors.RESET}")
+    if result.remaining_sensitive:
+        out(f"\n{Colors.YELLOW}{Colors.BOLD}Remaining sensitive fields (values masked):{Colors.RESET}")
+        for item in result.remaining_sensitive[:20]:
+            out(
+                f"  • [{item.get('risk_level', 'UNKNOWN')}] "
+                f"{sanitize_text(item.get('tag_name', ''), limit=120)}: "
+                f"{item.get('value_preview', '[MASKED]')}"
+            )
+    if result.limitations:
+        out(f"\n{Colors.DIM}Verification limitations:{Colors.RESET}")
+        for limitation in result.limitations[:12]:
+            out(f"  ! {sanitize_text(limitation, limit=500)}")
+    if result.state == SAFE_COPY_VERIFIED_CLEAN:
+        out(f"{Colors.GREEN}The safe copy was independently verified clean. The original was not modified.{Colors.RESET}")
+    elif result.state == SAFE_COPY_RESIDUAL_RISK:
+        out(f"{Colors.YELLOW}Residual risk remains in the safe copy. Review the details before sharing it.{Colors.RESET}")
+    else:
+        out(f"{Colors.MAGENTA}The safe copy is UNVERIFIED. Do not rely on it without re-checking.{Colors.RESET}")
+
+
+def handle_share_check(args: argparse.Namespace) -> int:
+    """Executes the local Share Check assessment and optional safe-copy action."""
+    as_json = bool(getattr(args, "json", False))
+    if not as_json:
+        print_banner()
+
+    platform_key = str(getattr(args, "platform", "") or "").strip().lower()
+    mode_value = str(getattr(args, "mode", "") or "").strip()
+    profile = resolve_profile(platform_key, mode_value)
+    if profile is None:
+        valid_modes = ", ".join(
+            mode_key for mode_key, _label in MODE_CHOICES.get(platform_key, ())
+        )
+        if platform_key not in PLATFORMS:
+            err(
+                f"{Colors.RED}[ERROR] Unknown platform '{platform_key}'. "
+                f"Available: {', '.join(PLATFORMS)}{Colors.RESET}"
+            )
+        else:
+            err(
+                f"{Colors.RED}[ERROR] Unknown mode '{mode_value}' for {PLATFORMS[platform_key]}. "
+                f"Available modes: {valid_modes}{Colors.RESET}"
+            )
+        return config.EXIT_USAGE_ERROR
+
+    output_dir = getattr(args, "output_dir", None)
+    prepare = bool(getattr(args, "prepare_safe_copy", False))
+    if output_dir and not prepare:
+        err(f"{Colors.RED}[ERROR] --output-dir requires --prepare-safe-copy.{Colors.RESET}")
+        return config.EXIT_USAGE_ERROR
+
+    scan_mode = _scan_mode(args)
+    image_path = Path(args.image)
+    try:
+        assessment = assess_image(
+            image_path, profile.platform_key, profile.mode_key, scan_mode=scan_mode
+        )
+    except ShareCheckError as exc:
+        err(f"{Colors.RED}[ERROR] {sanitize_text(str(exc), limit=800)}{Colors.RESET}")
+        return config.EXIT_FAIL
+
+    safe_result: Optional[SafeCopyResult] = None
+    if prepare:
+        safe_result = prepare_safe_copy(
+            image_path, output_dir=output_dir, scan_mode=scan_mode
+        )
+
+    if as_json:
+        import json
+
+        payload = assessment_to_dict(assessment)
+        payload["safe_copy"] = (
+            safe_copy_to_dict(safe_result) if safe_result is not None else None
+        )
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        out(f"\n{Colors.CYAN}{Colors.BOLD}=== Share Check ==={Colors.RESET}")
+        _print_share_assessment(assessment)
+        if safe_result is not None:
+            _print_safe_copy_result(safe_result)
+
+    if safe_result is not None:
+        return _safe_copy_exit_code(safe_result)
+    return config.EXIT_SUCCESS
+
+
+# =====================================================================
 # Main Argument Parser
 # =====================================================================
 class _Parser(argparse.ArgumentParser):
@@ -1803,6 +1978,45 @@ def build_parser() -> argparse.ArgumentParser:
     preset_p.add_argument("--yes", "-y", action="store_true",
                           help="Confirm deletion without prompting.")
 
+    # Command: SHARE CHECK
+    share_p = subparsers.add_parser(
+        "share-check", parents=[common],
+        help="Check sensitive metadata before sharing and optionally prepare a verified safe copy.",
+        description=(
+            "Local-only pre-share assessment. Platform behavior is reported only "
+            "from recorded measurements in experiments/share-check/RESULTS.md; "
+            "unmeasured profiles display 'not measured yet'."
+        ),
+    )
+    share_p.add_argument("image", help="Path to the image to check (read-only).")
+    share_p.add_argument(
+        "--platform",
+        required=True,
+        choices=list(PLATFORMS),
+        help="Target platform: whatsapp, telegram, or facebook.",
+    )
+    share_p.add_argument(
+        "--mode",
+        required=True,
+        help="Target mode for the platform (for example photo, hd, document, file, post, messenger).",
+    )
+    share_p.add_argument(
+        "--prepare-safe-copy",
+        action="store_true",
+        help="Clean with the maximum profile into a separate file and verify it independently.",
+    )
+    share_p.add_argument(
+        "--output-dir",
+        default=None,
+        help="Directory for the safe copy (default: next to the original).",
+    )
+    _add_scan_mode_flags(share_p)
+    share_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the masked assessment and safe-copy result as JSON.",
+    )
+
     # Command: INFO
     info_p = subparsers.add_parser(
         "info", parents=[common],
@@ -2005,7 +2219,7 @@ def main() -> int:
 
     # 4. Direct image path shortcut: python main.py photo.jpg
     if len(sys.argv) == 2 and sys.argv[1] not in (
-        "scan", "clean", "verify", "batch", "report", "info", "-h", "--help",
+        "scan", "clean", "verify", "batch", "report", "info", "share-check", "-h", "--help",
     ):
         candidate = Path(sys.argv[1].strip("'\""))
         if candidate.is_file() or candidate.suffix.lower() in config.SUPPORTED_EXTENSIONS:
@@ -2033,6 +2247,8 @@ def main() -> int:
         return handle_preset(args)
     if args.command == "info":
         return handle_info(args)
+    if args.command == "share-check":
+        return handle_share_check(args)
 
     parser.print_help()
     return config.EXIT_USAGE_ERROR

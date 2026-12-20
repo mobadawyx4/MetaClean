@@ -1,0 +1,1269 @@
+{
+  "schema_version": 1,
+  "generator": "experiments/share-check/make_master.py",
+  "filename": "master.jpg",
+  "relative_path": "experiments/share-check/master.jpg",
+  "format": "JPEG",
+  "dimensions": {
+    "width": 4000,
+    "height": 3000
+  },
+  "size_bytes": 1071035,
+  "sha256": "db8f914c98907d3a5639f8902386f5221faff90d4fe36faca83af3cad59f0ef2",
+  "visible_label": "SYNTHETIC TEST IMAGE",
+  "visible_sublabel": "NOT A REAL PHOTOGRAPH - MetaClean Share Check",
+  "fictional_values": {
+    "camera": "AcmeCam X100 Pro",
+    "make": "AcmeCam",
+    "owner": "Alice Example",
+    "email": "alice@example.com",
+    "serial": "SYNTHETIC-0001",
+    "gps_center": "near 0, 0 (0.0005, 0.0005)",
+    "caption": "Synthetic test image for MetaClean Share Check (not a real photograph)"
+  },
+  "tags": [
+    {
+      "key": "Composite:Aperture",
+      "group": "Composite",
+      "name": "Aperture",
+      "category": "other",
+      "family": "Derived",
+      "value": "2.8",
+      "derived": true
+    },
+    {
+      "key": "Composite:FocalLength35efl",
+      "group": "Composite",
+      "name": "FocalLength35efl",
+      "category": "other",
+      "family": "Derived",
+      "value": "35.0 mm",
+      "derived": true
+    },
+    {
+      "key": "Composite:GPSAltitude",
+      "group": "Composite",
+      "name": "GPSAltitude",
+      "category": "gps",
+      "family": "Derived",
+      "value": "12.5 m Above Sea Level",
+      "derived": true
+    },
+    {
+      "key": "Composite:GPSDateTime",
+      "group": "Composite",
+      "name": "GPSDateTime",
+      "category": "gps",
+      "family": "Derived",
+      "value": "2026:01:02 03:04:05Z",
+      "derived": true
+    },
+    {
+      "key": "Composite:GPSLatitude",
+      "group": "Composite",
+      "name": "GPSLatitude",
+      "category": "gps",
+      "family": "Derived",
+      "value": "0 deg 0' 1.80\" N",
+      "derived": true
+    },
+    {
+      "key": "Composite:GPSLongitude",
+      "group": "Composite",
+      "name": "GPSLongitude",
+      "category": "gps",
+      "family": "Derived",
+      "value": "0 deg 0' 1.80\" E",
+      "derived": true
+    },
+    {
+      "key": "Composite:GPSPosition",
+      "group": "Composite",
+      "name": "GPSPosition",
+      "category": "gps",
+      "family": "Derived",
+      "value": "0 deg 0' 1.80\" N, 0 deg 0' 1.80\" E",
+      "derived": true
+    },
+    {
+      "key": "Composite:ImageSize",
+      "group": "Composite",
+      "name": "ImageSize",
+      "category": "informational",
+      "family": "Derived",
+      "value": "4000x3000",
+      "derived": true
+    },
+    {
+      "key": "Composite:LensID",
+      "group": "Composite",
+      "name": "LensID",
+      "category": "device",
+      "family": "Derived",
+      "value": "AcmeLens 24-70mm F2.8 SYNTH",
+      "derived": true
+    },
+    {
+      "key": "Composite:LightValue",
+      "group": "Composite",
+      "name": "LightValue",
+      "category": "other",
+      "family": "Derived",
+      "value": "9.9",
+      "derived": true
+    },
+    {
+      "key": "Composite:Megapixels",
+      "group": "Composite",
+      "name": "Megapixels",
+      "category": "informational",
+      "family": "Derived",
+      "value": "12.0",
+      "derived": true
+    },
+    {
+      "key": "Composite:ShutterSpeed",
+      "group": "Composite",
+      "name": "ShutterSpeed",
+      "category": "other",
+      "family": "Derived",
+      "value": "1/250",
+      "derived": true
+    },
+    {
+      "key": "ExifIFD:ColorSpace",
+      "group": "ExifIFD",
+      "name": "ColorSpace",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "Uncalibrated",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:ComponentsConfiguration",
+      "group": "ExifIFD",
+      "name": "ComponentsConfiguration",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "Y, Cb, Cr, -",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:CreateDate",
+      "group": "ExifIFD",
+      "name": "CreateDate",
+      "category": "date",
+      "family": "EXIF",
+      "value": "2026:01:02 03:04:05",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:DateTimeOriginal",
+      "group": "ExifIFD",
+      "name": "DateTimeOriginal",
+      "category": "date",
+      "family": "EXIF",
+      "value": "2026:01:02 03:04:05",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:ExifVersion",
+      "group": "ExifIFD",
+      "name": "ExifVersion",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "0232",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:ExposureTime",
+      "group": "ExifIFD",
+      "name": "ExposureTime",
+      "category": "exif",
+      "family": "EXIF",
+      "value": "1/250",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:FNumber",
+      "group": "ExifIFD",
+      "name": "FNumber",
+      "category": "exif",
+      "family": "EXIF",
+      "value": "2.8",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:FlashpixVersion",
+      "group": "ExifIFD",
+      "name": "FlashpixVersion",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "0100",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:FocalLength",
+      "group": "ExifIFD",
+      "name": "FocalLength",
+      "category": "exif",
+      "family": "EXIF",
+      "value": "35.0 mm",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:ISO",
+      "group": "ExifIFD",
+      "name": "ISO",
+      "category": "exif",
+      "family": "EXIF",
+      "value": "200",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:LensMake",
+      "group": "ExifIFD",
+      "name": "LensMake",
+      "category": "device",
+      "family": "EXIF",
+      "value": "AcmeCam",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:LensModel",
+      "group": "ExifIFD",
+      "name": "LensModel",
+      "category": "device",
+      "family": "EXIF",
+      "value": "AcmeLens 24-70mm F2.8 SYNTH",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:OwnerName",
+      "group": "ExifIFD",
+      "name": "OwnerName",
+      "category": "author",
+      "family": "EXIF",
+      "value": "Alice Example",
+      "derived": false
+    },
+    {
+      "key": "ExifIFD:SerialNumber",
+      "group": "ExifIFD",
+      "name": "SerialNumber",
+      "category": "device",
+      "family": "EXIF",
+      "value": "SYNTHETIC-0001",
+      "derived": false
+    },
+    {
+      "key": "File:BitsPerSample",
+      "group": "File",
+      "name": "BitsPerSample",
+      "category": "informational",
+      "family": "Container",
+      "value": "8",
+      "derived": false
+    },
+    {
+      "key": "File:ColorComponents",
+      "group": "File",
+      "name": "ColorComponents",
+      "category": "informational",
+      "family": "Container",
+      "value": "3",
+      "derived": false
+    },
+    {
+      "key": "File:CurrentIPTCDigest",
+      "group": "File",
+      "name": "CurrentIPTCDigest",
+      "category": "informational",
+      "family": "Container",
+      "value": "c0e14b0327bd1f1b99f6f7b1e019b058",
+      "derived": false
+    },
+    {
+      "key": "File:EncodingProcess",
+      "group": "File",
+      "name": "EncodingProcess",
+      "category": "informational",
+      "family": "Container",
+      "value": "Baseline DCT, Huffman coding",
+      "derived": false
+    },
+    {
+      "key": "File:ExifByteOrder",
+      "group": "File",
+      "name": "ExifByteOrder",
+      "category": "informational",
+      "family": "Container",
+      "value": "Big-endian (Motorola, MM)",
+      "derived": false
+    },
+    {
+      "key": "File:FileType",
+      "group": "File",
+      "name": "FileType",
+      "category": "informational",
+      "family": "Container",
+      "value": "JPEG",
+      "derived": false
+    },
+    {
+      "key": "File:FileTypeExtension",
+      "group": "File",
+      "name": "FileTypeExtension",
+      "category": "informational",
+      "family": "Container",
+      "value": "jpg",
+      "derived": false
+    },
+    {
+      "key": "File:ImageHeight",
+      "group": "File",
+      "name": "ImageHeight",
+      "category": "informational",
+      "family": "Container",
+      "value": "3000",
+      "derived": false
+    },
+    {
+      "key": "File:ImageWidth",
+      "group": "File",
+      "name": "ImageWidth",
+      "category": "informational",
+      "family": "Container",
+      "value": "4000",
+      "derived": false
+    },
+    {
+      "key": "File:MIMEType",
+      "group": "File",
+      "name": "MIMEType",
+      "category": "informational",
+      "family": "Container",
+      "value": "image/jpeg",
+      "derived": false
+    },
+    {
+      "key": "File:YCbCrSubSampling",
+      "group": "File",
+      "name": "YCbCrSubSampling",
+      "category": "informational",
+      "family": "Container",
+      "value": "YCbCr4:4:4 (1 1)",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSAltitude",
+      "group": "GPS",
+      "name": "GPSAltitude",
+      "category": "gps",
+      "family": "GPS",
+      "value": "12.5 m",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSAltitudeRef",
+      "group": "GPS",
+      "name": "GPSAltitudeRef",
+      "category": "gps",
+      "family": "GPS",
+      "value": "Above Sea Level",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSDateStamp",
+      "group": "GPS",
+      "name": "GPSDateStamp",
+      "category": "gps",
+      "family": "GPS",
+      "value": "2026:01:02",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSLatitude",
+      "group": "GPS",
+      "name": "GPSLatitude",
+      "category": "gps",
+      "family": "GPS",
+      "value": "0 deg 0' 1.80\"",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSLatitudeRef",
+      "group": "GPS",
+      "name": "GPSLatitudeRef",
+      "category": "gps",
+      "family": "GPS",
+      "value": "North",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSLongitude",
+      "group": "GPS",
+      "name": "GPSLongitude",
+      "category": "gps",
+      "family": "GPS",
+      "value": "0 deg 0' 1.80\"",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSLongitudeRef",
+      "group": "GPS",
+      "name": "GPSLongitudeRef",
+      "category": "gps",
+      "family": "GPS",
+      "value": "East",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSTimeStamp",
+      "group": "GPS",
+      "name": "GPSTimeStamp",
+      "category": "gps",
+      "family": "GPS",
+      "value": "03:04:05",
+      "derived": false
+    },
+    {
+      "key": "GPS:GPSVersionID",
+      "group": "GPS",
+      "name": "GPSVersionID",
+      "category": "gps",
+      "family": "GPS",
+      "value": "2.3.0.0",
+      "derived": false
+    },
+    {
+      "key": "ICC-chrm:ChromaticityChannel1",
+      "group": "ICC-chrm",
+      "name": "ChromaticityChannel1",
+      "category": "informational",
+      "family": "Other",
+      "value": "0.64 0.33",
+      "derived": false
+    },
+    {
+      "key": "ICC-chrm:ChromaticityChannel2",
+      "group": "ICC-chrm",
+      "name": "ChromaticityChannel2",
+      "category": "informational",
+      "family": "Other",
+      "value": "0.3 0.60001",
+      "derived": false
+    },
+    {
+      "key": "ICC-chrm:ChromaticityChannel3",
+      "group": "ICC-chrm",
+      "name": "ChromaticityChannel3",
+      "category": "informational",
+      "family": "Other",
+      "value": "0.14999 0.06",
+      "derived": false
+    },
+    {
+      "key": "ICC-chrm:ChromaticityChannels",
+      "group": "ICC-chrm",
+      "name": "ChromaticityChannels",
+      "category": "informational",
+      "family": "Other",
+      "value": "3",
+      "derived": false
+    },
+    {
+      "key": "ICC-chrm:ChromaticityColorant",
+      "group": "ICC-chrm",
+      "name": "ChromaticityColorant",
+      "category": "informational",
+      "family": "Other",
+      "value": "Unknown",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:CMMFlags",
+      "group": "ICC-header",
+      "name": "CMMFlags",
+      "category": "informational",
+      "family": "Other",
+      "value": "Not Embedded, Independent",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ColorSpaceData",
+      "group": "ICC-header",
+      "name": "ColorSpaceData",
+      "category": "informational",
+      "family": "Other",
+      "value": "RGB",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ConnectionSpaceIlluminant",
+      "group": "ICC-header",
+      "name": "ConnectionSpaceIlluminant",
+      "category": "informational",
+      "family": "Other",
+      "value": "0.9642 1 0.82491",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:DeviceAttributes",
+      "group": "ICC-header",
+      "name": "DeviceAttributes",
+      "category": "informational",
+      "family": "Other",
+      "value": "Reflective, Glossy, Positive, Color",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:DeviceManufacturer",
+      "group": "ICC-header",
+      "name": "DeviceManufacturer",
+      "category": "informational",
+      "family": "Other",
+      "value": "",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:DeviceModel",
+      "group": "ICC-header",
+      "name": "DeviceModel",
+      "category": "informational",
+      "family": "Other",
+      "value": "",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:PrimaryPlatform",
+      "group": "ICC-header",
+      "name": "PrimaryPlatform",
+      "category": "informational",
+      "family": "Other",
+      "value": "Apple Computer Inc.",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ProfileCMMType",
+      "group": "ICC-header",
+      "name": "ProfileCMMType",
+      "category": "informational",
+      "family": "Other",
+      "value": "Little CMS",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ProfileClass",
+      "group": "ICC-header",
+      "name": "ProfileClass",
+      "category": "informational",
+      "family": "Other",
+      "value": "Display Device Profile",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ProfileConnectionSpace",
+      "group": "ICC-header",
+      "name": "ProfileConnectionSpace",
+      "category": "informational",
+      "family": "Other",
+      "value": "XYZ",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ProfileCreator",
+      "group": "ICC-header",
+      "name": "ProfileCreator",
+      "category": "informational",
+      "family": "Other",
+      "value": "Little CMS",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ProfileDateTime",
+      "group": "ICC-header",
+      "name": "ProfileDateTime",
+      "category": "informational",
+      "family": "Other",
+      "value": "2026:01:02 03:04:05",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ProfileFileSignature",
+      "group": "ICC-header",
+      "name": "ProfileFileSignature",
+      "category": "informational",
+      "family": "Other",
+      "value": "acsp",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ProfileID",
+      "group": "ICC-header",
+      "name": "ProfileID",
+      "category": "informational",
+      "family": "Other",
+      "value": "0",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:ProfileVersion",
+      "group": "ICC-header",
+      "name": "ProfileVersion",
+      "category": "informational",
+      "family": "Other",
+      "value": "4.4.0",
+      "derived": false
+    },
+    {
+      "key": "ICC-header:RenderingIntent",
+      "group": "ICC-header",
+      "name": "RenderingIntent",
+      "category": "informational",
+      "family": "Other",
+      "value": "Perceptual",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:BlueMatrixColumn",
+      "group": "ICC_Profile",
+      "name": "BlueMatrixColumn",
+      "category": "informational",
+      "family": "ICC",
+      "value": "0.14305 0.06061 0.71391",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:BlueTRC",
+      "group": "ICC_Profile",
+      "name": "BlueTRC",
+      "category": "informational",
+      "family": "ICC",
+      "value": "(Binary data 32 bytes, use -b option to extract)",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:ChromaticAdaptation",
+      "group": "ICC_Profile",
+      "name": "ChromaticAdaptation",
+      "category": "informational",
+      "family": "ICC",
+      "value": "1.04788 0.02292 -0.05022 0.02959 0.99048 -0.01707 -0.00925 0.01508 0.75168",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:GreenMatrixColumn",
+      "group": "ICC_Profile",
+      "name": "GreenMatrixColumn",
+      "category": "informational",
+      "family": "ICC",
+      "value": "0.38512 0.7169 0.09706",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:GreenTRC",
+      "group": "ICC_Profile",
+      "name": "GreenTRC",
+      "category": "informational",
+      "family": "ICC",
+      "value": "(Binary data 32 bytes, use -b option to extract)",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:MediaWhitePoint",
+      "group": "ICC_Profile",
+      "name": "MediaWhitePoint",
+      "category": "informational",
+      "family": "ICC",
+      "value": "0.9642 1 0.82491",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:ProfileCopyright",
+      "group": "ICC_Profile",
+      "name": "ProfileCopyright",
+      "category": "informational",
+      "family": "ICC",
+      "value": "No copyright, use freely",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:ProfileDescription",
+      "group": "ICC_Profile",
+      "name": "ProfileDescription",
+      "category": "informational",
+      "family": "ICC",
+      "value": "sRGB built-in",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:RedMatrixColumn",
+      "group": "ICC_Profile",
+      "name": "RedMatrixColumn",
+      "category": "informational",
+      "family": "ICC",
+      "value": "0.43604 0.22249 0.01392",
+      "derived": false
+    },
+    {
+      "key": "ICC_Profile:RedTRC",
+      "group": "ICC_Profile",
+      "name": "RedTRC",
+      "category": "informational",
+      "family": "ICC",
+      "value": "(Binary data 32 bytes, use -b option to extract)",
+      "derived": false
+    },
+    {
+      "key": "IFD0:Artist",
+      "group": "IFD0",
+      "name": "Artist",
+      "category": "author",
+      "family": "EXIF",
+      "value": "Alice Example",
+      "derived": false
+    },
+    {
+      "key": "IFD0:Copyright",
+      "group": "IFD0",
+      "name": "Copyright",
+      "category": "copyright",
+      "family": "EXIF",
+      "value": "Copyright 2026 Alice Example",
+      "derived": false
+    },
+    {
+      "key": "IFD0:ImageDescription",
+      "group": "IFD0",
+      "name": "ImageDescription",
+      "category": "comments",
+      "family": "EXIF",
+      "value": "Synthetic test image for MetaClean Share Check (not a real photograph)",
+      "derived": false
+    },
+    {
+      "key": "IFD0:Make",
+      "group": "IFD0",
+      "name": "Make",
+      "category": "device",
+      "family": "EXIF",
+      "value": "AcmeCam",
+      "derived": false
+    },
+    {
+      "key": "IFD0:Model",
+      "group": "IFD0",
+      "name": "Model",
+      "category": "device",
+      "family": "EXIF",
+      "value": "AcmeCam X100 Pro",
+      "derived": false
+    },
+    {
+      "key": "IFD0:ModifyDate",
+      "group": "IFD0",
+      "name": "ModifyDate",
+      "category": "date",
+      "family": "EXIF",
+      "value": "2026:01:02 03:04:05",
+      "derived": false
+    },
+    {
+      "key": "IFD0:ResolutionUnit",
+      "group": "IFD0",
+      "name": "ResolutionUnit",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "None",
+      "derived": false
+    },
+    {
+      "key": "IFD0:Software",
+      "group": "IFD0",
+      "name": "Software",
+      "category": "software",
+      "family": "EXIF",
+      "value": "MetaClean Share Check Master Generator",
+      "derived": false
+    },
+    {
+      "key": "IFD0:XResolution",
+      "group": "IFD0",
+      "name": "XResolution",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "1",
+      "derived": false
+    },
+    {
+      "key": "IFD0:YCbCrPositioning",
+      "group": "IFD0",
+      "name": "YCbCrPositioning",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "Centered",
+      "derived": false
+    },
+    {
+      "key": "IFD0:YResolution",
+      "group": "IFD0",
+      "name": "YResolution",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "1",
+      "derived": false
+    },
+    {
+      "key": "IFD1:Compression",
+      "group": "IFD1",
+      "name": "Compression",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "JPEG (old-style)",
+      "derived": false
+    },
+    {
+      "key": "IFD1:ResolutionUnit",
+      "group": "IFD1",
+      "name": "ResolutionUnit",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "inches",
+      "derived": false
+    },
+    {
+      "key": "IFD1:ThumbnailImage",
+      "group": "IFD1",
+      "name": "ThumbnailImage",
+      "category": "thumbnail",
+      "family": "EXIF",
+      "value": "(Binary data 22059 bytes, use -b option to extract)",
+      "derived": false
+    },
+    {
+      "key": "IFD1:ThumbnailLength",
+      "group": "IFD1",
+      "name": "ThumbnailLength",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "22059",
+      "derived": false
+    },
+    {
+      "key": "IFD1:ThumbnailOffset",
+      "group": "IFD1",
+      "name": "ThumbnailOffset",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "1022",
+      "derived": false
+    },
+    {
+      "key": "IFD1:XResolution",
+      "group": "IFD1",
+      "name": "XResolution",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "72",
+      "derived": false
+    },
+    {
+      "key": "IFD1:YResolution",
+      "group": "IFD1",
+      "name": "YResolution",
+      "category": "informational",
+      "family": "EXIF",
+      "value": "72",
+      "derived": false
+    },
+    {
+      "key": "IPTC:ApplicationRecordVersion",
+      "group": "IPTC",
+      "name": "ApplicationRecordVersion",
+      "category": "iptc",
+      "family": "IPTC",
+      "value": "4",
+      "derived": false
+    },
+    {
+      "key": "IPTC:By-line",
+      "group": "IPTC",
+      "name": "By-line",
+      "category": "author",
+      "family": "IPTC",
+      "value": "Alice Example",
+      "derived": false
+    },
+    {
+      "key": "IPTC:Caption-Abstract",
+      "group": "IPTC",
+      "name": "Caption-Abstract",
+      "category": "comments",
+      "family": "IPTC",
+      "value": "Synthetic test image for MetaClean Share Check (not a real photograph)",
+      "derived": false
+    },
+    {
+      "key": "IPTC:City",
+      "group": "IPTC",
+      "name": "City",
+      "category": "gps",
+      "family": "IPTC",
+      "value": "Example City",
+      "derived": false
+    },
+    {
+      "key": "IPTC:CopyrightNotice",
+      "group": "IPTC",
+      "name": "CopyrightNotice",
+      "category": "copyright",
+      "family": "IPTC",
+      "value": "Copyright 2026 Alice Example",
+      "derived": false
+    },
+    {
+      "key": "IPTC:Country-PrimaryLocationName",
+      "group": "IPTC",
+      "name": "Country-PrimaryLocationName",
+      "category": "gps",
+      "family": "IPTC",
+      "value": "Exampleland",
+      "derived": false
+    },
+    {
+      "key": "IPTC:Credit",
+      "group": "IPTC",
+      "name": "Credit",
+      "category": "author",
+      "family": "IPTC",
+      "value": "AcmeCam X100 Pro",
+      "derived": false
+    },
+    {
+      "key": "IPTC:Keywords",
+      "group": "IPTC",
+      "name": "Keywords",
+      "category": "comments",
+      "family": "IPTC",
+      "value": "[\"synthetic\", \"share-check\", \"metaclean\"]",
+      "derived": false
+    },
+    {
+      "key": "IPTC:ObjectName",
+      "group": "IPTC",
+      "name": "ObjectName",
+      "category": "comments",
+      "family": "IPTC",
+      "value": "SYNTHETIC-0001",
+      "derived": false
+    },
+    {
+      "key": "JFIF:JFIFVersion",
+      "group": "JFIF",
+      "name": "JFIFVersion",
+      "category": "informational",
+      "family": "Container",
+      "value": "1.01",
+      "derived": false
+    },
+    {
+      "key": "JFIF:ResolutionUnit",
+      "group": "JFIF",
+      "name": "ResolutionUnit",
+      "category": "informational",
+      "family": "Container",
+      "value": "None",
+      "derived": false
+    },
+    {
+      "key": "JFIF:XResolution",
+      "group": "JFIF",
+      "name": "XResolution",
+      "category": "informational",
+      "family": "Container",
+      "value": "1",
+      "derived": false
+    },
+    {
+      "key": "JFIF:YResolution",
+      "group": "JFIF",
+      "name": "YResolution",
+      "category": "informational",
+      "family": "Container",
+      "value": "1",
+      "derived": false
+    },
+    {
+      "key": "XMP-dc:Creator",
+      "group": "XMP-dc",
+      "name": "Creator",
+      "category": "author",
+      "family": "XMP",
+      "value": "[\"Alice Example\"]",
+      "derived": false
+    },
+    {
+      "key": "XMP-dc:Description",
+      "group": "XMP-dc",
+      "name": "Description",
+      "category": "comments",
+      "family": "XMP",
+      "value": "Synthetic test image for MetaClean Share Check (not a real photograph)",
+      "derived": false
+    },
+    {
+      "key": "XMP-dc:Identifier",
+      "group": "XMP-dc",
+      "name": "Identifier",
+      "category": "identifiers",
+      "family": "XMP",
+      "value": "SYNTHETIC-0001",
+      "derived": false
+    },
+    {
+      "key": "XMP-dc:Subject",
+      "group": "XMP-dc",
+      "name": "Subject",
+      "category": "comments",
+      "family": "XMP",
+      "value": "[\"synthetic\", \"share-check\"]",
+      "derived": false
+    },
+    {
+      "key": "XMP-dc:Title",
+      "group": "XMP-dc",
+      "name": "Title",
+      "category": "comments",
+      "family": "XMP",
+      "value": "SYNTHETIC-0001",
+      "derived": false
+    },
+    {
+      "key": "XMP-iptcCore:CreatorContactInfo",
+      "group": "XMP-iptcCore",
+      "name": "CreatorContactInfo",
+      "category": "author",
+      "family": "XMP",
+      "value": "{\"CiAdrCity\": \"Example City\", \"CiEmailWork\": \"alice@example.com\"}",
+      "derived": false
+    },
+    {
+      "key": "XMP-x:XMPToolkit",
+      "group": "XMP-x",
+      "name": "XMPToolkit",
+      "category": "software",
+      "family": "XMP",
+      "value": "Image::ExifTool 12.76",
+      "derived": false
+    },
+    {
+      "key": "XMP-xmp:CreatorTool",
+      "group": "XMP-xmp",
+      "name": "CreatorTool",
+      "category": "software",
+      "family": "XMP",
+      "value": "MetaClean Share Check Master Generator",
+      "derived": false
+    }
+  ],
+  "tag_count": 116,
+  "detected_categories": [
+    "author",
+    "comments",
+    "copyright",
+    "date",
+    "device",
+    "exif",
+    "gps",
+    "identifiers",
+    "iptc",
+    "software",
+    "thumbnail"
+  ],
+  "gps": {
+    "latitude": 0.0005,
+    "longitude": 0.0005,
+    "formatted": "0.000500° N, 0.000500° E"
+  },
+  "thumbnail": {
+    "present": true,
+    "tags": [
+      "ThumbnailImage"
+    ]
+  },
+  "icc": {
+    "present": true,
+    "bytes": 588,
+    "description": "sRGB built-in"
+  },
+  "risk_score": 100,
+  "risk_level": "CRITICAL",
+  "risk_ruleset_version": "2026.12.1",
+  "risk_categories": [
+    {
+      "category": "gps",
+      "count": 11,
+      "max_level": "CRITICAL",
+      "contribution": 100,
+      "examples": [
+        "GPSVersionID",
+        "GPSLatitudeRef",
+        "GPSLatitude",
+        "GPSLongitudeRef",
+        "GPSLongitude"
+      ]
+    },
+    {
+      "category": "author",
+      "count": 6,
+      "max_level": "CRITICAL",
+      "contribution": 100,
+      "examples": [
+        "Artist",
+        "OwnerName",
+        "By-line",
+        "Credit",
+        "CreatorContactInfo"
+      ]
+    },
+    {
+      "category": "device",
+      "count": 5,
+      "max_level": "HIGH",
+      "contribution": 46,
+      "examples": [
+        "Make",
+        "Model",
+        "SerialNumber",
+        "LensMake",
+        "LensModel"
+      ]
+    },
+    {
+      "category": "thumbnail",
+      "count": 1,
+      "max_level": "HIGH",
+      "contribution": 18,
+      "examples": [
+        "ThumbnailImage"
+      ]
+    },
+    {
+      "category": "comments",
+      "count": 5,
+      "max_level": "MEDIUM",
+      "contribution": 35,
+      "examples": [
+        "ImageDescription",
+        "Keywords",
+        "Caption-Abstract",
+        "Description",
+        "Subject"
+      ]
+    },
+    {
+      "category": "date",
+      "count": 3,
+      "max_level": "MEDIUM",
+      "contribution": 21,
+      "examples": [
+        "ModifyDate",
+        "DateTimeOriginal",
+        "CreateDate"
+      ]
+    },
+    {
+      "category": "copyright",
+      "count": 2,
+      "max_level": "MEDIUM",
+      "contribution": 14,
+      "examples": [
+        "Copyright",
+        "CopyrightNotice"
+      ]
+    },
+    {
+      "category": "technical",
+      "count": 4,
+      "max_level": "LOW",
+      "contribution": 8,
+      "examples": [
+        "ExposureTime",
+        "FNumber",
+        "ISO",
+        "FocalLength"
+      ]
+    },
+    {
+      "category": "software",
+      "count": 3,
+      "max_level": "LOW",
+      "contribution": 6,
+      "examples": [
+        "Software",
+        "XMPToolkit",
+        "CreatorTool"
+      ]
+    },
+    {
+      "category": "other",
+      "count": 3,
+      "max_level": "LOW",
+      "contribution": 6,
+      "examples": [
+        "ObjectName",
+        "Identifier",
+        "Title"
+      ]
+    },
+    {
+      "category": "informational",
+      "count": 59,
+      "max_level": "INFORMATIONAL",
+      "contribution": 0,
+      "examples": [
+        "FileType",
+        "FileTypeExtension",
+        "MIMEType",
+        "ExifByteOrder",
+        "CurrentIPTCDigest"
+      ]
+    }
+  ],
+  "verification": {
+    "metaclean_scanner": {
+      "backend": "exiftool",
+      "backend_version": "12.76",
+      "mode": "full",
+      "inspection_complete": true,
+      "tag_count": 116,
+      "gps": {
+        "latitude": 0.0005,
+        "longitude": 0.0005,
+        "formatted": "0.000500° N, 0.000500° E"
+      },
+      "thumbnail_present": true,
+      "icc_present": true
+    },
+    "exiftool": {
+      "passed": true,
+      "tag_count": 126,
+      "checked_values": [
+        "camera",
+        "email",
+        "owner",
+        "serial"
+      ],
+      "checked_groups": [
+        "exif",
+        "gps",
+        "icc",
+        "iptc",
+        "thumbnail",
+        "xmp"
+      ],
+      "version": "12.76"
+    }
+  }
+}

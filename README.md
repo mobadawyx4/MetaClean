@@ -123,6 +123,9 @@ All screenshots below are captured from the running desktop application, not moc
 | **Reports** | **Settings** |
 | ![Reports with a real redacted JSON preview](docs/images/gui-2.0.5-reports.png) | ![Settings appearance and defaults](docs/images/gui-2.0.5-settings.png) |
 
+Share Check page with a synthetic fixture and masked findings:
+![Share Check verdict and safe-copy controls](docs/images/gui-share-check.png)
+
 ### Scanner results at a glance
 
 The redesigned Scanner leads with a compact Privacy Risk summary, then expandable Sensitive Data findings, GPS details only when coordinates exist, and the full metadata browser.
@@ -288,10 +291,43 @@ Then open, paste, or drop an image into the Scanner. Scan results show the priva
 | Metadata Scanner | `Ctrl+2` | Read-only scan with preview, sensitive findings, GPS and grouped metadata sections. |
 | Privacy Cleaner | `Ctrl+3` | Write a sanitized copy, then verify it independently. |
 | Verification | `Ctrl+4` | Re-open and re-scan any image, with optional comparison. |
-| Batch Processing | `Ctrl+5` | Scan or clean a directory with per-file isolation. |
-| Reports | `Ctrl+6` | Preview and export JSON, CSV or HTML reports. |
-| Settings | `Ctrl+7` | Theme, default scan mode and default output directory. |
-| About MetaClean | `Ctrl+8` | Version, scope, security model and limitations. |
+| Share Check | `Ctrl+5` | Check what metadata may travel with an image and prepare a verified safe copy. |
+| Batch Processing | `Ctrl+6` | Scan or clean a directory with per-file isolation. |
+| Reports | `Ctrl+7` | Preview and export JSON, CSV or HTML reports. |
+| Settings | `Ctrl+8` | Theme, default scan mode and default output directory. |
+| About MetaClean | `Ctrl+9` | Version, scope, security model and limitations. |
+
+### Share Check
+
+Share Check estimates what metadata could travel with an image before you share
+it. It is local, read-only and uploads nothing:
+
+- Pick a supported platform and mode (WhatsApp photo/HD photo/document,
+  Telegram photo/file, Facebook post/Messenger photo).
+- **Check image** reports sensitive metadata categories with values masked as
+  `[MASKED]`, the heuristic privacy score and the profile status.
+- **Prepare safe copy** cleans a separate `<name>_safe_copy` file with the
+  `maximum` profile and verifies it independently. The original is never
+  modified. The result is reported honestly as `VERIFIED CLEAN`,
+  `RESIDUAL RISK` or `UNVERIFIED`, with its output path.
+
+**Platform behavior is not measured yet.** All shipped platform profiles report
+`not measured yet` and make no receiver-exposure prediction because
+`experiments/share-check/RESULTS.md` contains no recorded runs. The unmeasured
+verdict is intentionally explicit: *“Platform behavior not measured yet — do
+not rely on the platform to strip this; prepare a safe copy.”* Platform
+stripping is never guaranteed, and metadata stripped by a platform cannot be
+recovered from the received copy; cleaning before sending is the protection.
+The privacy score is an additive heuristic, not a probability.
+
+Profiles stay `not measured yet` until Mohamed completes the manual runs in
+[`experiments/share-check/PROTOCOL.md`](experiments/share-check/PROTOCOL.md),
+records each `VALID` row in
+[`experiments/share-check/RESULTS.md`](experiments/share-check/RESULTS.md), and
+generates the matching reports with `experiments/share-check/compare.py`.
+`modules/share_check_profiles.py` audits every encoded claim against those
+results; an unmeasured profile can never carry a date, run ID, category claim
+or resize/recompression note.
 
 ### Workflow shortcuts
 
@@ -336,6 +372,7 @@ Full GUI documentation: [`docs/GUI.md`](docs/GUI.md).
 | `clean` | Write a sanitized copy using categories or a profile. |
 | `plan` | Build, save, preview or execute a reviewed cleaning plan. |
 | `verify` | Independently verify an image or a cleaned output. |
+| `share-check` | Check metadata for sharing and optionally prepare a verified safe copy. |
 | `batch` | Scan or sanitize a directory of images. |
 | `report` | Produce a JSON, CSV, or HTML audit report. |
 | `preset` | Manage versioned, local named cleaning presets. |
@@ -403,6 +440,42 @@ A saved plan is a versioned JSON document. Loading rejects unknown fields, unsup
 ./venv/bin/python main.py verify photo_clean.jpg --profile maximum
 ./venv/bin/python main.py verify photo_clean.jpg --original photo.jpg --report verify.json
 ```
+
+### Share Check
+
+```bash
+# Read-only assessment for a planned sharing target
+./venv/bin/python main.py share-check photo.jpg --platform whatsapp --mode photo
+
+# Same assessment plus a separately created, independently verified safe copy
+./venv/bin/python main.py share-check photo.jpg --platform whatsapp --mode photo \
+    --prepare-safe-copy --output-dir ./safe
+
+# Machine-readable output (sensitive values remain masked as [MASKED])
+./venv/bin/python main.py share-check photo.jpg --platform telegram --mode file --json
+```
+
+Supported platform/mode pairs are WhatsApp (`photo`, `hd`, `document`),
+Telegram (`photo`, `file`) and Facebook (`post`, `messenger`).
+
+- The assessment is local and read-only; the image is never modified or
+  uploaded. Sensitive values are masked as `[MASKED]` in human and JSON output.
+- Every shipped profile currently reports `not measured yet` and makes no
+  receiver-exposure prediction. No platform behavior is claimed until a
+  `VALID` measured run exists in `experiments/share-check/RESULTS.md`.
+- `--prepare-safe-copy` cleans a unique `<name>_safe_copy.<ext>` file with the
+  `maximum` profile and verifies it independently. The original is never
+  modified. Verification is reported as `VERIFIED CLEAN`, `RESIDUAL RISK` or
+  `UNVERIFIED`.
+- `--output-dir` is only valid together with `--prepare-safe-copy`.
+- Exit codes: `0` verified clean or a read-only assessment; `1` residual risk;
+  `2` unverified/failed or invalid input; `3` usage error (unknown platform,
+  mode, or flags).
+
+The measurement protocol lives in
+[`experiments/share-check/PROTOCOL.md`](experiments/share-check/PROTOCOL.md);
+the results table and honesty rules are in
+[`experiments/share-check/RESULTS.md`](experiments/share-check/RESULTS.md).
 
 ### Report
 
@@ -681,8 +754,8 @@ MetaClean/
 │   ├── main_window.py          Shell, sidebar, header actions, workflow strip
 │   ├── metadata_sections.py    GUI metadata section mapping
 │   ├── theme.py                Dark/light design tokens and QSS
-│   ├── pages/                  Dashboard, Scanner, Cleaner, Verification, Batch,
-│   │                           Reports, Settings, About
+│   ├── pages/                  Dashboard, Scanner, Cleaner, Verification, Share Check,
+│   │                           Batch, Reports, Settings, About
 │   └── widgets/                Cards, metadata view, flow strip, selectors, status
 ├── modules/
 │   ├── exiftool_backend.py     Safe ExifTool invocation and parsing
@@ -694,6 +767,8 @@ MetaClean/
 │   ├── metadata_remover.py     Non-destructive cleaning engine
 │   ├── comparison.py           Before/after metadata diff
 │   ├── metadata_verifier.py    Independent verification and outcomes
+│   ├── share_check_profiles.py Share Check measured-profile schema and honesty audit
+│   ├── share_check.py          Share Check assessment and safe-copy workflow
 │   ├── report_generator.py     JSON, CSV, HTML reports
 │   ├── container_inventory.py  Bounded structural walk and coverage
 │   ├── cleaning_plan.py        Deterministic plan, stale-plan guard
@@ -703,6 +778,8 @@ MetaClean/
 │   ├── batch_queue.py          Local resume queue
 │   ├── batch_correlation.py    Opt-in, local-only correlation summary
 │   └── batch_processor.py      Batch orchestration and safety
+├── experiments/
+│   └── share-check/            Synthetic master, measurement protocol, results table
 ├── tests/
 │   ├── gui/                    Headless PySide6 GUI tests
 │   └── ...                     Backend, security, profile and CLI tests

@@ -29,6 +29,7 @@ from metaclean_gui.pages.dashboard import DashboardPage
 from metaclean_gui.pages.reports import ReportsPage
 from metaclean_gui.pages.scanner import ScannerPage
 from metaclean_gui.pages.settings import SettingsPage
+from metaclean_gui.pages.share_check import ShareCheckPage
 from metaclean_gui.pages.verification import VerificationPage
 from metaclean_gui.session import SessionStore
 from metaclean_gui.settings import Settings
@@ -51,6 +52,7 @@ NAV_ITEMS = (
     ("scanner", "Metadata Scanner", "scan", "CLEAN"),
     ("cleaner", "Privacy Cleaner", "clean", "CLEAN"),
     ("verification", "Verification", "verify", "CLEAN"),
+    ("sharecheck", "Share Check", "share", "PROTECTION"),
     ("batch", "Batch Processing", "shield", "PROTECTION"),
     ("reports", "Reports", "reports", "PERFORMANCE"),
     ("settings", "Settings", "settings", "MANAGE"),
@@ -64,6 +66,7 @@ PAGE_EYEBROWS = {
     "scanner": "EVERYDAY CARE",
     "cleaner": "EVERYDAY CARE",
     "verification": "TRUST & VERIFICATION",
+    "sharecheck": "SHARE CHECK",
     "batch": "PROTECTION",
     "reports": "AUDIT & REPORTING",
     "settings": "PREFERENCES",
@@ -75,6 +78,7 @@ FLOW_STEPS = {
     "scanner": ("Load an image", "Scan metadata", "Review findings"),
     "cleaner": ("Select an image", "Choose a profile", "Clean & verify"),
     "verification": ("Select an image", "Verify independently", "Review outcome"),
+    "sharecheck": ("Pick image & target", "Check what is exposed", "Prepare safe copy"),
     "batch": ("Choose folders", "Configure options", "Process the batch"),
     "reports": ("Select a source", "Generate a preview", "Export securely"),
     "settings": ("Appearance", "Defaults", "Privacy & runtime"),
@@ -87,6 +91,7 @@ FLOW_CURRENT = {
     "scanner": 0,
     "cleaner": 0,
     "verification": 1,
+    "sharecheck": 0,
     "batch": 0,
     "reports": 0,
 }
@@ -231,6 +236,7 @@ class MainWindow(QMainWindow):
         tools.setContentsMargins(8, 10, 0, 4)
         self._section_labels = {"WORKFLOWS": tools}
         layout.addWidget(tools)
+        layout.addWidget(nav_button("sharecheck", "Share Check", "share"))
         layout.addWidget(nav_button("batch", "Batch Processing", "batch"))
         layout.addWidget(nav_button("reports", "Reports", "reports"))
 
@@ -336,6 +342,7 @@ class MainWindow(QMainWindow):
             "scanner": ScannerPage(self.session, self.controller, self.settings),
             "cleaner": CleanerPage(self.session, self.controller, self.settings),
             "verification": VerificationPage(self.session, self.controller, self.settings),
+            "sharecheck": ShareCheckPage(self.session, self.controller, self.settings),
             "batch": BatchPage(self.session, self.controller, self.settings),
             "reports": ReportsPage(self.session, self.controller, self.settings),
             "settings": SettingsPage(self.settings, self.controller),
@@ -452,6 +459,11 @@ class MainWindow(QMainWindow):
                 ("Open image", "folder", "secondary", "muted", page.choose_file),
                 ("Verify", "verify", "primary", "onPrimary", page.start_verify),
             ]
+        elif key == "sharecheck":
+            specs = [
+                ("Open image", "folder", "secondary", "muted", page.choose_file),
+                ("Check image", "scan", "primary", "onPrimary", page.start_check),
+            ]
         elif key == "batch":
             specs = [
                 ("Choose folder", "folder", "secondary", "muted", page.choose_input),
@@ -475,6 +487,7 @@ class MainWindow(QMainWindow):
             "Clean image": "Opens the Privacy Cleaner",
             "Open image": "Ctrl+O to choose an image",
             "Verify": "Runs an independent verification",
+            "Check image": "Scans locally and shows the Share Check verdict",
             "Choose folder": "Select the folder to scan",
             "Start batch": "Starts scanning or cleaning the folder",
             "Generate preview": "Builds a preview from the current options",

@@ -15,9 +15,10 @@ replaces, patches or bypasses backend logic; it calls the same modules that
 | --- | --- | --- |
 | ![Scanner](images/scanner-redesign-dark-compact.png) | ![Cleaner](images/gui-2.0.5-cleaner.png) | ![Reports](images/reports-original-design-final.png) |
 
-Additional 2.0.5 page captures: [Dashboard](images/gui-2.0.5-dashboard.png),
-[Batch Processing](images/gui-2.0.5-batch.png) and
-[Settings](images/gui-2.0.5-settings.png).
+Additional page captures: [Dashboard](images/gui-2.0.5-dashboard.png),
+[Batch Processing](images/gui-2.0.5-batch.png),
+[Settings](images/gui-2.0.5-settings.png) and
+[Share Check](images/gui-share-check.png).
 
 ---
 
@@ -134,10 +135,11 @@ desktop launch works.
 | Metadata Scanner | `Ctrl+2` | Read-only scan with image preview, compact privacy score, expandable sensitive findings, GPS/location section and a filterable metadata browser. |
 | Privacy Cleaner | `Ctrl+3` | Write a sanitized copy, then run independent verification. |
 | Verification | `Ctrl+4` | Re-open and re-scan any image, with optional before/after comparison. |
-| Batch Processing | `Ctrl+5` | Scan or clean a directory with per-file isolation and progress. |
-| Reports | `Ctrl+6` | Build a preview and export a JSON, CSV or HTML report. |
-| Settings | `Ctrl+7` | Theme, default scan mode and default output directory. |
-| About MetaClean | `Ctrl+8` | Version, scope, security model and limitations. |
+| Share Check | `Ctrl+5` | Check metadata exposure for a sharing target and prepare a verified safe copy. |
+| Batch Processing | `Ctrl+6` | Scan or clean a directory with per-file isolation and progress. |
+| Reports | `Ctrl+7` | Build a preview and export a JSON, CSV or HTML report. |
+| Settings | `Ctrl+8` | Theme, default scan mode and default output directory. |
+| About MetaClean | `Ctrl+9` | Version, scope, security model and limitations. |
 
 Global keyboard shortcuts:
 
@@ -147,7 +149,7 @@ Global keyboard shortcuts:
 | `Ctrl+V` | Paste actual image data from the clipboard. |
 | `Ctrl+R` | Scan or verify, depending on the active page. |
 | `Ctrl+Shift+S` | Export/save report from Reports. |
-| `Ctrl+1` … `Ctrl+8` | Navigate between pages. |
+| `Ctrl+1` … `Ctrl+9` | Navigate between pages. |
 
 ### Dashboard
 
@@ -236,6 +238,29 @@ Light theme: ![Scanner compact results, light theme](images/scanner-redesign-lig
 - Shows the exact outcome badge, per-category checks, remaining sensitive
   metadata, residual non-structural tags, limitations and the comparison.
 
+### Share Check
+
+- Pick an image, one sharing platform and one mode (WhatsApp photo/HD
+  photo/document, Telegram photo/file, Facebook post/Messenger photo).
+- **Check image** runs the local metadata scan in a worker thread and never
+  uploads or modifies the image.
+- The verdict card reports the profile status badge, the plain-language verdict,
+  the heuristic privacy score (labelled as an additive rule-based score, not a
+  probability), sensitive categories and fields with values masked as
+  `[MASKED]`, scan limitations and copy rules.
+- **Prepare safe copy** writes a separate `<name>_safe_copy` file with the
+  `maximum` profile and verifies it independently. The result card shows
+  `VERIFIED CLEAN`, `RESIDUAL RISK` or `UNVERIFIED`, the output path, whether
+  the original stayed unchanged, and masked residual details. A failure or
+  verification error is reported as `UNVERIFIED`, never as clean.
+- Changing the target, scan mode or selected image clears the previous result
+  so it cannot be mistaken for the new settings.
+- All shipped profiles report `not measured yet` because
+  `experiments/share-check/RESULTS.md` has no measured runs yet. In that state
+  the GUI makes no receiver-exposure prediction and displays the exact
+  unmeasured verdict. Receiver exposure is shown only from a measured profile
+  backed by recorded runs.
+
 ### Batch Processing
 
 - **Scan only** is the default and writes no files.
@@ -320,6 +345,7 @@ gui_main.py
         │   ├── scanner.py
         │   ├── cleaner.py
         │   ├── verification.py
+        │   ├── share_check.py
         │   ├── batch.py
         │   ├── reports.py
         │   ├── settings.py
@@ -400,10 +426,12 @@ QT_QPA_PLATFORM=offscreen ./venv/bin/python -m pytest tests/gui -q
 
 The GUI suite covers:
 
-- startup and navigation across all eight pages;
+- startup and navigation across all nine pages;
 - scanner integration and invalid-image handling;
 - cleaning plus independent verification;
 - exact `VERIFIED CLEAN` handling;
+- Share Check unmeasured verdict wording, masked values, target invalidation
+  and honest safe-copy states (`VERIFIED CLEAN`, `RESIDUAL RISK`, `UNVERIFIED`);
 - batch processing, skipped symlinks and result invalidation;
 - report redaction, preview invalidation and stale-state protection;
 - manual output paths that must not be overwritten by suggestions;

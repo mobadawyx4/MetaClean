@@ -14,6 +14,7 @@ PAGES = (
     ("scanner", "Metadata Scanner"),
     ("cleaner", "Privacy Cleaner"),
     ("verification", "Verification"),
+    ("sharecheck", "Share Check"),
     ("batch", "Batch Processing"),
     ("reports", "Reports"),
     ("settings", "Settings"),
@@ -25,7 +26,7 @@ def test_application_startup_and_branding(window, qapp) -> None:
     assert window.windowTitle() == "MetaClean — Metadata Privacy Suite"
     assert not window.windowIcon().isNull()
     assert not icons.app_icon().isNull()
-    assert len(window.pages) == 8
+    assert len(window.pages) == 9
     assert window.controller.busy is False
     assert window.stack.currentWidget() is window.pages["dashboard"]
 
@@ -42,7 +43,7 @@ def test_all_pages_are_connected_to_navigation(window, qapp) -> None:
 
 def test_keyboard_navigation_shortcuts(window, qapp) -> None:
     shortcuts = window.findChildren(QShortcut)
-    assert len(shortcuts) >= 8
+    assert len(shortcuts) >= 9
     sequences = {shortcut.key().toString() for shortcut in shortcuts}
-    for index in range(1, 9):
+    for index in range(1, 10):
         assert f"Ctrl+{index}" in sequences

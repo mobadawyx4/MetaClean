@@ -6,6 +6,33 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **Share Check** (local, read-only pre-share assessment):
+  - `modules/share_check_profiles.py` defines versioned platform/mode profiles
+    (WhatsApp photo/HD photo/document, Telegram photo/file, Facebook
+    post/Messenger photo) plus an honesty guard that validates every claim
+    against `VALID` rows in `experiments/share-check/RESULTS.md` and the
+    generated `compare.py` reports. Every shipped profile currently reports
+    `not measured yet` and makes no category claims.
+  - `modules/share_check.py` assesses an image locally, reports sensitive
+    categories with values masked as `[MASKED]`, emits the exact unmeasured
+    verdict without predicting platform behavior, and prepares a separate
+    `maximum`-profile safe copy that is independently verified and reported as
+    `VERIFIED CLEAN`, `RESIDUAL RISK` or `UNVERIFIED`. The original is never
+    modified.
+  - `main.py share-check` CLI command with human and `--json` output,
+    `--platform`/`--mode`, optional `--prepare-safe-copy` and `--output-dir`,
+    and stable exit codes (`0` clean/read-only, `1` residual risk,
+    `2` unverified/failed, `3` usage error).
+  - Desktop GUI **Share Check** page (`Ctrl+5`, later pages shift to
+    `Ctrl+6`–`Ctrl+9`) with platform/mode selectors, masked findings,
+    plain-language verdict, and a verified safe-copy result card.
+  - Share Check measurement kit under `experiments/share-check/`
+    (synthetic 4000×3000 master, `PROTOCOL.md`, empty `RESULTS.md`,
+    `compare.py`) and tests covering profile honesty, assessment variants,
+    safe-copy paths, CLI output/exit codes and GUI behavior.
+
 ### Changed
 
 - The Dashboard now provides a compact drag-and-drop card that reuses the

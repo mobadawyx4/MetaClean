@@ -33,6 +33,20 @@ from modules.sanitizer_profiles import (
     resolve_profile,
 )
 from modules.presets import PresetStore
+from modules.share_check import (
+    SafeCopyResult,
+    ShareAssessment,
+    assess_image,
+    prepare_safe_copy,
+)
+from modules.share_check_profiles import (
+    MODE_CHOICES,
+    PLATFORMS,
+    PlatformProfile,
+    platform_choices,
+    mode_choices,
+    resolve_profile as resolve_share_profile,
+)
 
 PRESET_PREFIX = "preset:"
 
@@ -498,6 +512,38 @@ def resolved_categories(profile_key: str, custom: List[str] | None) -> List[str]
 
 def categories_for_display() -> List[str]:
     return [key for key in config.METADATA_CATEGORIES if key != "all"]
+
+
+# ----------------------------------------------------------------------
+# Share Check (delegates to modules.share_check; no duplicated logic)
+# ----------------------------------------------------------------------
+def share_check_platforms() -> List[tuple[str, str]]:
+    return platform_choices()
+
+
+def share_check_modes(platform_key: str) -> List[tuple[str, str]]:
+    return mode_choices(platform_key)
+
+
+def share_check_profile(platform_key: str, mode_key: str) -> Optional[PlatformProfile]:
+    return resolve_share_profile(platform_key, mode_key)
+
+
+def share_check_assess(
+    image_path: str,
+    platform: str,
+    mode: str,
+    scan_mode: str = "standard",
+) -> ShareAssessment:
+    return assess_image(image_path, platform, mode, scan_mode=scan_mode)
+
+
+def prepare_share_safe_copy(
+    image_path: str,
+    output_dir: Optional[str] = None,
+    scan_mode: str = "standard",
+) -> SafeCopyResult:
+    return prepare_safe_copy(image_path, output_dir=output_dir, scan_mode=scan_mode)
 
 
 # ----------------------------------------------------------------------

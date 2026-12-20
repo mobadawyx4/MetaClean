@@ -32,6 +32,7 @@ def test_sidebar_labels_match_their_destinations(window, qapp) -> None:
         ("scanner", "Metadata Scanner"),
         ("cleaner", "Privacy Cleaner"),
         ("verification", "Verification"),
+        ("sharecheck", "Share Check"),
         ("batch", "Batch Processing"),
         ("reports", "Reports"),
         ("settings", "Settings"),

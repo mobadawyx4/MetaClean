@@ -22,6 +22,7 @@ def test_sidebar_groups_and_cleanup_subnavigation(window, qapp) -> None:
         "scanner",
         "cleaner",
         "verification",
+        "sharecheck",
         "batch",
         "reports",
         "settings",
@@ -54,6 +55,7 @@ def test_header_actions_are_page_specific(window, qapp) -> None:
         "scanner": [],
         "cleaner": [],
         "verification": ["Open image", "Verify"],
+        "sharecheck": ["Open image", "Check image"],
         "batch": ["Choose folder", "Start batch"],
         "reports": ["Generate preview", "Export report"],
         "settings": [],
@@ -117,6 +119,15 @@ def test_flow_strip_has_three_contextual_steps(window, qapp) -> None:
         "Process the batch",
     ]
     assert window.eyebrow_label.text() == "PROTECTION"
+
+    window.navigate("sharecheck")
+    process_events(qapp)
+    assert [label.text() for label in window.flow._labels] == [
+        "Pick image & target",
+        "Check what is exposed",
+        "Prepare safe copy",
+    ]
+    assert window.eyebrow_label.text() == "SHARE CHECK"
 
 
 def test_dashboard_scan_is_the_primary_action(window, qapp) -> None:

@@ -123,6 +123,12 @@ _ICONS: Dict[str, str] = {
     "shield": (
         '<path d="M12 3l7 3v5.3c0 4.2-2.8 7.6-7 9.7-4.2-2.1-7-5.5-7-9.7V6z"/>'
     ),
+    "share": (
+        '<circle cx="6" cy="12" r="2.4"/>'
+        '<circle cx="17.5" cy="5.5" r="2.4"/>'
+        '<circle cx="17.5" cy="18.5" r="2.4"/>'
+        '<path d="m8.1 10.9 7.2-4.2"/><path d="m8.1 13.1 7.2 4.2"/>'
+    ),
     "lock": (
         '<rect x="5" y="10" width="14" height="10" rx="2"/>'
         '<path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
