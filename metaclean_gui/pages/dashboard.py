@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from metaclean_gui import icons, theme
 from metaclean_gui.pages.base import BasePage
 from metaclean_gui.session import RecentOperation, SessionStore
-from metaclean_gui.util import clear_layout, label, themed_icon_label
+from metaclean_gui.util import clear_layout, label, repolish, themed_icon_label
 from metaclean_gui.widgets.cards import Card, EmptyState, SectionHeader, StatCard
 
 
@@ -31,12 +31,17 @@ class DashboardPage(BasePage):
         *,
         quick_scan: Callable[[], None],
         quick_clean: Callable[[], None],
+        drop_handler: Callable[[object], bool] | None = None,
+        drop_enabled: Callable[[], bool] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.session = session
         self._quick_scan = quick_scan
         self._quick_clean = quick_clean
+        self._drop_handler = drop_handler
+        self._drop_enabled = drop_enabled
+        self.setAcceptDrops(drop_handler is not None)
 
         stats = QGridLayout()
         stats.setContentsMargins(0, 0, 0, 0)
@@ -104,10 +109,69 @@ class DashboardPage(BasePage):
             guarantees.body.addLayout(row)
         lower.addWidget(guarantees, 1)
         self.add_layout(lower)
-        self.add_stretch(1)
+
+        self.drop_card = QFrame()
+        self.drop_card.setObjectName("imageDropZone")
+        self.drop_card.setProperty("dropActive", False)
+        self.drop_card.setAccessibleName("Image drop area")
+        self.drop_card.setAccessibleDescription(
+            "Drop JPEG, PNG, WebP, TIFF or BMP images to open them in Metadata Scanner."
+        )
+        drop_layout = QHBoxLayout(self.drop_card)
+        drop_layout.setContentsMargins(14, 10, 14, 10)
+        drop_layout.setSpacing(12)
+        drop_glyph = themed_icon_label("image", 22, "primary")
+        drop_glyph.setFixedSize(26, 26)
+        drop_glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        drop_layout.addWidget(drop_glyph, 0, Qt.AlignmentFlag.AlignVCenter)
+        drop_text = QVBoxLayout()
+        drop_text.setContentsMargins(0, 0, 0, 0)
+        drop_text.setSpacing(2)
+        drop_text.addWidget(label("Drop images here to scan", "dropTitle"))
+        drop_text.addWidget(
+            label(
+                "JPEG · PNG · WebP · TIFF · BMP — uses the same validation as the "
+                "Metadata Scanner and opens accepted images there.",
+                "dropHint",
+                wrap=True,
+            )
+        )
+        drop_layout.addLayout(drop_text, 1)
+        self.add(self.drop_card)
 
         self.session.changed.connect(self.refresh)
         self.refresh()
+
+    # ------------------------------------------------------------------
+    def _set_drop_active(self, active: bool) -> None:
+        if bool(self.drop_card.property("dropActive")) == active:
+            return
+        self.drop_card.setProperty("dropActive", active)
+        repolish(self.drop_card)
+
+    def dragEnterEvent(self, event) -> None:  # type: ignore[override]
+        if self._drop_handler is None or (
+            self._drop_enabled is not None and not self._drop_enabled()
+        ):
+            return
+        mime = event.mimeData()
+        if mime is not None and (mime.hasUrls() or mime.hasImage()):
+            self._set_drop_active(True)
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragLeaveEvent(self, event) -> None:  # type: ignore[override]
+        self._set_drop_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:  # type: ignore[override]
+        self._set_drop_active(False)
+        handler = self._drop_handler
+        if handler is None:
+            return
+        if handler(event):
+            event.acceptProposedAction()
 
     # ------------------------------------------------------------------
     def refresh(self) -> None:

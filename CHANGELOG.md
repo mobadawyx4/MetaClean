@@ -4,6 +4,21 @@ All notable changes to MetaClean are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic
 versioning.
 
+## [Unreleased]
+
+### Changed
+
+- The Dashboard now provides a compact drag-and-drop card that reuses the
+  shared image-input validation; valid drops open the Metadata Scanner with
+  the files loaded, and invalid drops are rejected with the same feedback as
+  drops on the Scanner page.
+- Dashboard workflow wording now uses actionable steps: "Scan an image",
+  "Clean or verify", and "Review results".
+- The Dashboard header now presents "Scan image" as the primary action and
+  "Clean image" as secondary, matching the workflow order.
+- Removed the duplicated "Offline by default · opt-in lookup" label from the
+  sidebar footer; the operation bar remains the single visible status.
+
 ## [2.0.5] — 2026-12-20
 
 This is a correctness release. It fixes cases where cleaning, verification,

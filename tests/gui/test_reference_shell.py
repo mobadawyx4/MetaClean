@@ -88,6 +88,18 @@ def test_header_action_invokes_the_current_page_method(
 
 
 def test_flow_strip_has_three_contextual_steps(window, qapp) -> None:
+    window.navigate("dashboard")
+    process_events(qapp)
+    assert [label.text() for label in window.flow._labels] == [
+        "Scan an image",
+        "Clean or verify",
+        "Review results",
+    ]
+    assert "Inspect the session" not in [
+        label.text() for label in window.flow._labels
+    ]
+    assert window.flow.step_states()[0] == "current"
+
     window.navigate("scanner")
     process_events(qapp)
     assert [label.text() for label in window.flow._labels] == [
@@ -105,6 +117,18 @@ def test_flow_strip_has_three_contextual_steps(window, qapp) -> None:
         "Process the batch",
     ]
     assert window.eyebrow_label.text() == "PROTECTION"
+
+
+def test_dashboard_scan_is_the_primary_action(window, qapp) -> None:
+    window.navigate("dashboard")
+    process_events(qapp)
+    buttons = [
+        window.header_actions.itemAt(index).widget()
+        for index in range(window.header_actions.count())
+    ]
+    assert [button.text() for button in buttons] == ["Scan image", "Clean image"]
+    assert buttons[0].property("variant") == "primary"
+    assert buttons[1].property("variant") == "secondary"
 
 
 def test_every_page_navigates_in_both_themes(window, qapp) -> None:

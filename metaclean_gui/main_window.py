@@ -71,7 +71,7 @@ PAGE_EYEBROWS = {
 }
 
 FLOW_STEPS = {
-    "dashboard": ("Inspect the session", "Scan an image", "Clean or verify"),
+    "dashboard": ("Scan an image", "Clean or verify", "Review results"),
     "scanner": ("Load an image", "Scan metadata", "Review findings"),
     "cleaner": ("Select an image", "Choose a profile", "Clean & verify"),
     "verification": ("Select an image", "Verify independently", "Review outcome"),
@@ -266,9 +266,8 @@ class MainWindow(QMainWindow):
             else "Pillow fallback"
         )
         self.sidebar_backend = label(backend, "faint")
-        self.sidebar_offline = label("Offline by default · opt-in lookup", "faint")
         version = label(f"v{config.APP_VERSION}", "faint")
-        for widget in (self.sidebar_backend, self.sidebar_offline, version):
+        for widget in (self.sidebar_backend, version):
             widget.setContentsMargins(8, 0, 0, 0)
             layout.addWidget(widget)
         return sidebar
@@ -331,6 +330,8 @@ class MainWindow(QMainWindow):
                 self.session,
                 quick_scan=self._quick_scan,
                 quick_clean=self._quick_clean,
+                drop_handler=self._handle_dashboard_drop,
+                drop_enabled=self._dashboard_drop_enabled,
             ),
             "scanner": ScannerPage(self.session, self.controller, self.settings),
             "cleaner": CleanerPage(self.session, self.controller, self.settings),
@@ -443,8 +444,8 @@ class MainWindow(QMainWindow):
         specs = []
         if key == "dashboard":
             specs = [
-                ("Scan image", "scan", "secondary", "muted", self._quick_scan),
-                ("Clean image", "clean", "primary", "onPrimary", self._quick_clean),
+                ("Scan image", "scan", "primary", "onPrimary", self._quick_scan),
+                ("Clean image", "clean", "secondary", "muted", self._quick_clean),
             ]
         elif key == "verification":
             specs = [
@@ -515,6 +516,17 @@ class MainWindow(QMainWindow):
         group_color = current.primary_text if self._current_key in CLEAN_PAGES else current.muted
         chevron = "chevron-down" if self.clean_subnav.isVisible() else "chevron-right"
         self.clean_group_button.setIcon(icons.nav_icon(chevron, group_color))
+
+    def _dashboard_drop_enabled(self) -> bool:
+        scanner = self.pages.get("scanner") if hasattr(self, "pages") else None
+        return scanner is not None and not getattr(scanner, "_busy", False)
+
+    def _handle_dashboard_drop(self, event) -> bool:
+        if not self._dashboard_drop_enabled():
+            return False
+        scanner = self.pages["scanner"]
+        self.navigate("scanner")
+        return bool(scanner.selector.handle_drop(event))
 
     def _quick_scan(self) -> None:
         self.navigate("scanner")
