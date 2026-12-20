@@ -115,10 +115,24 @@ def generate_collision_free_path(dest_dir: Path, original_filename: str) -> Path
     return candidate
 
 
+def _canonical_input_path(path: Path) -> Path:
+    """Canonicalizes an input path for containment/relative comparisons.
+
+    Resolves intermediate components (including Windows 8.3 short-name
+    expansion and directory symlinks) while preserving the final component of
+    a symlink itself, so the caller's follow-symlinks policy is unchanged.
+    """
+    if path.is_symlink():
+        return path.parent.resolve(strict=False) / path.name
+    return path.resolve(strict=False)
+
+
 def _safe_relative_input_path(in_dir: Path, img_path: Path) -> Path:
     """Validates that a discovered file stays inside the input root."""
+    root = in_dir.resolve(strict=False)
+    candidate = _canonical_input_path(img_path)
     try:
-        relative = img_path.relative_to(in_dir)
+        relative = candidate.relative_to(root)
     except ValueError as exc:
         raise ValueError(
             f"Refusing to process a path outside the input root: {img_path}"
@@ -149,10 +163,10 @@ def _batch_destination(
     inside the destination subdirectory.
     """
     relative = _safe_relative_input_path(in_dir, img_path)
+    resolved_out = out_dir.resolve(strict=False)
     if recursive:
-        dest_dir = out_dir / relative.parent
-        resolved_out = out_dir.resolve()
-        resolved_dest = dest_dir.resolve()
+        dest_dir = resolved_out / relative.parent
+        resolved_dest = dest_dir.resolve(strict=False)
         if (
             resolved_dest != resolved_out
             and resolved_out not in resolved_dest.parents
@@ -163,7 +177,7 @@ def _batch_destination(
             )
         dest_dir.mkdir(parents=True, exist_ok=True)
     else:
-        dest_dir = out_dir
+        dest_dir = resolved_out
 
     if overwrite:
         return dest_dir / img_path.name

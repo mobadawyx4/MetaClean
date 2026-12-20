@@ -402,8 +402,10 @@ def test_recursive_batch_preserves_relative_directory_layout(temp_dir: Path) -> 
     layout = {}
     for result in summary.file_results:
         assert result.output_path is not None
-        layout[result.input_path.relative_to(in_dir).as_posix()] = (
-            result.output_path.relative_to(out_dir).as_posix()
+        layout[
+            result.input_path.resolve().relative_to(in_dir.resolve()).as_posix()
+        ] = (
+            result.output_path.resolve().relative_to(out_dir.resolve()).as_posix()
         )
     assert layout == {
         "top.jpg": "top.jpg",
@@ -444,7 +446,9 @@ def test_recursive_collision_suffix_stays_inside_destination_subdirectory(
 
     assert summary.failure_count == 0
     result = summary.file_results[0]
-    assert result.output_path == out_dir / "nested" / "photo_1.jpg"
+    assert result.output_path.resolve() == (
+        out_dir / "nested" / "photo_1.jpg"
+    ).resolve()
     assert (out_dir / "nested" / "photo_1.jpg").is_file()
     assert not (out_dir / "photo_1.jpg").exists()
     assert existing.read_bytes() == b"existing-output"
@@ -484,3 +488,35 @@ def test_recursive_batch_refuses_input_outside_root(
     assert failed[0].input_path == escape
     assert failed[0].error_message
     assert "outside" in failed[0].error_message.lower()
+
+
+def test_recursive_batch_accepts_mixed_path_forms(
+    temp_dir: Path, monkeypatch
+) -> None:
+    """Containment compares canonical paths, not raw path-form strings.
+
+    Simulates the Windows short-path (8.3) versus resolved long-path mismatch
+    on every platform by returning relative discovered paths while the batch
+    root is resolved to an absolute path.
+    """
+    in_dir = temp_dir / "input"
+    out_dir = temp_dir / "out"
+    (in_dir / "nested").mkdir(parents=True)
+    _make_image(in_dir / "nested" / "photo.jpg", "green")
+    monkeypatch.chdir(temp_dir)
+    processor = BatchProcessor()
+    monkeypatch.setattr(
+        processor,
+        "discover_images",
+        lambda *args, **kwargs: [Path("input") / "nested" / "photo.jpg"],
+    )
+
+    summary = processor.process_batch(
+        in_dir, out_dir, recursive=True, overwrite=True
+    )
+
+    assert summary.total_found == 1
+    assert summary.failure_count == 0
+    assert summary.success_count == 1
+    assert (out_dir / "nested" / "photo.jpg").is_file()
+    assert not (out_dir / "photo.jpg").exists()
