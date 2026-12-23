@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="MetaClean Web Demo: inspect image metadata and download a cleaned copy entirely in your browser. No uploads, no tracking.">
+  <title>MetaClean Web Demo — Client-side Image Metadata Scanner &amp; Cleaner</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">M</span>
+        <div class="brand-text">
+          <p class="brand-line">
+            <span class="brand-name">MetaClean</span>
+            <span class="demo-badge">Web Demo</span>
+          </p>
+          <p class="brand-tagline" lang="ar" dir="rtl">أداة محلية لفحص بيانات الصور الوصفية وإزالتها — كل شيء يعمل داخل متصفحك.</p>
+        </div>
+      </div>
+      <nav class="header-links" aria-label="Project links">
+        <a href="https://github.com/mobadawyx4/MetaClean" rel="noopener noreferrer">GitHub repository</a>
+        <a href="https://github.com/mobadawyx4/MetaClean/releases/latest" rel="noopener noreferrer">Desktop release</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="card hero" aria-labelledby="hero-title">
+      <p class="eyebrow">MetaClean Web Demo</p>
+      <h2 id="hero-title">Inspect image metadata and download a cleaned copy — entirely in your browser</h2>
+      <p class="hero-copy">
+        Choose or drop a <strong>JPEG, PNG or WebP</strong> image. This page reads embedded metadata,
+        shows a privacy-risk summary with sensitive values masked by default, then re-encodes a cleaned
+        copy locally and re-parses it to verify the result.
+      </p>
+      <p class="hero-note">
+        <strong>Your image never leaves this browser.</strong> There are no uploads, no analytics, no
+        tracking, and no external requests at runtime. This is a lighter companion to the MetaClean
+        desktop app; the desktop CLI/GUI remains the full product.
+      </p>
+      <ul class="trust-list" aria-label="Web Demo guarantees">
+        <li>100% client-side</li>
+        <li>No uploads or tracking</li>
+        <li>Open source · MIT license</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-labelledby="pick-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Step 1</p>
+          <h2 id="pick-title">Choose an image</h2>
+        </div>
+        <span class="pill">Max 25 MB</span>
+      </div>
+
+      <div id="dropzone" class="dropzone" aria-describedby="pick-hint">
+        <div class="dropzone-icon" aria-hidden="true">▢</div>
+        <p class="dropzone-title">Drag and drop one image here</p>
+        <p id="pick-hint" class="dropzone-hint">
+          JPEG, PNG or WebP only · single file · processed locally
+        </p>
+        <div class="picker-actions">
+          <input id="file-input" class="visually-hidden" type="file"
+                 accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp">
+          <label for="file-input" class="btn btn-primary">Choose image</label>
+          <button id="sample-button" type="button" class="btn btn-secondary">Try the synthetic sample</button>
+        </div>
+        <p class="dropzone-note">The synthetic sample is a bundled test image with fictional metadata.</p>
+      </div>
+
+      <div id="error-banner" class="banner banner-error" role="alert" hidden>
+        <p class="banner-title">Could not process that file</p>
+        <p id="error-message" class="banner-text"></p>
+      </div>
+      <p id="status-line" class="status-line" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="file-card" class="card" aria-labelledby="file-title" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Selected image</p>
+          <h2 id="file-title">File overview</h2>
+        </div>
+        <button id="clear-button" type="button" class="btn btn-ghost">Clear</button>
+      </div>
+      <div class="file-layout">
+        <div class="preview-wrap">
+          <img id="preview-image" class="preview-image" alt="Preview of the selected image">
+        </div>
+        <dl id="file-facts" class="facts"></dl>
+      </div>
+      <p class="small-note">
+        The original file is never modified — the browser cannot write back to it. The cleaned copy is
+        a separate new download.
+      </p>
+    </section>
+
+    <section id="results-card" class="card" aria-labelledby="results-title" hidden>
+      <div class="section-head results-head">
+        <div>
+          <p class="eyebrow">Step 2</p>
+          <h2 id="results-title">Metadata scan</h2>
+        </div>
+        <label class="toggle" for="show-values">
+          <input id="show-values" type="checkbox" role="switch">
+          <span class="toggle-track" aria-hidden="true"></span>
+          <span class="toggle-label">Show values</span>
+        </label>
+      </div>
+      <p id="mask-status" class="mask-status">Sensitive values are masked as <code>[MASKED]</code> by default.</p>
+
+      <div id="empty-scan" class="empty-scan" hidden>
+        <p class="empty-title">No embedded metadata tags were detected by the web parser.</p>
+        <p class="small-note">
+          The image may already be clean, or it may contain metadata types outside this demo's
+          shallower parser. This is not a guarantee of complete cleanliness.
+        </p>
+      </div>
+
+      <div id="scan-content">
+        <div class="score-panel">
+          <div class="score-main">
+            <p class="score-label">Simplified privacy risk</p>
+            <p class="score-value"><span id="score-number">0</span><span class="score-max">/100</span></p>
+          </div>
+          <div class="score-side">
+            <span id="score-band" class="badge level-LOW">Low</span>
+            <p id="score-summary" class="score-summary"></p>
+            <details class="score-details">
+              <summary>How this score is calculated</summary>
+              <p class="small-note">
+                Additive heuristic: each tag has a sensitivity level with a fixed weight and a
+                per-level cap. The total is capped at 100.
+              </p>
+              <ul id="score-components" class="score-components"></ul>
+            </details>
+            <p class="disclaimer">
+              <strong>Heuristic disclaimer:</strong> this score is a simplified web heuristic, not the
+              desktop MetaClean ruleset and not a probability or a validated risk measurement.
+            </p>
+          </div>
+        </div>
+
+        <div id="categories" class="categories" aria-live="polite"></div>
+
+        <div class="clean-action">
+          <div>
+            <p class="eyebrow">Step 3</p>
+            <h3>Create a cleaned copy</h3>
+            <p class="small-note">
+              The cleaned copy is re-encoded through a canvas (JPEG quality 0.92, PNG lossless,
+              WebP 0.92) and then re-parsed with the same web parser to verify the result. Pixels and
+              compression change; ICC profiles and animation may be lost.
+            </p>
+          </div>
+          <button id="clean-button" type="button" class="btn btn-primary" disabled>
+            Download cleaned copy
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="verification-card" class="card" aria-labelledby="verification-title" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Post-clean check</p>
+          <h2 id="verification-title">Cleaned copy verification</h2>
+        </div>
+        <span id="verification-badge" class="badge level-NEUTRAL">Unverified</span>
+      </div>
+      <div id="verification-body" class="verification-body" aria-live="polite"></div>
+    </section>
+
+    <section class="card limits" aria-labelledby="limits-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Honest scope</p>
+          <h2 id="limits-title">Web Demo limits</h2>
+        </div>
+      </div>
+      <ul class="limits-list">
+        <li><strong>Formats:</strong> JPEG, PNG and WebP only. TIFF and BMP are not supported in the Web Demo.</li>
+        <li><strong>Single image only:</strong> no batch processing.</li>
+        <li><strong>No Share Check and no reports.</strong> Use the desktop MetaClean app for those workflows.</li>
+        <li><strong>Shallower parser:</strong> this demo is lighter than the desktop ExifTool engine and may miss vendor MakerNotes or exotic metadata.</li>
+        <li><strong>Simplified risk score:</strong> the 0–100 score is a heuristic, not the desktop ruleset and not a probability.</li>
+        <li><strong>Re-encoding, not metadata surgery:</strong> cleaning decodes and re-encodes the image through the browser canvas, so pixels and compression change, and ICC profiles or animation may be lost. The desktop tool edits metadata surgically instead.</li>
+        <li><strong>Irreversible:</strong> stripped metadata cannot be recovered from the cleaned copy.</li>
+        <li><strong>No anonymity guarantee:</strong> visible image content, steganography, and metadata outside this parser are not addressed.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <p>
+        <strong>MetaClean Web Demo</strong> is a free, client-side demonstration. JPEG/PNG/WebP only;
+        no TIFF/BMP, no batch, no Share Check, no reports. Shallower than the desktop ExifTool engine.
+        Risk score is a simplified heuristic, not the desktop ruleset. Cleaning re-encodes the image
+        (pixels/compression change; ICC profiles and animation may be lost). Stripped metadata cannot
+        be recovered. No anonymity guarantee.
+      </p>
+      <p class="footer-links">
+        <a href="https://github.com/mobadawyx4/MetaClean" rel="noopener noreferrer">GitHub repository</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/mobadawyx4/MetaClean/releases/latest" rel="noopener noreferrer">Desktop release</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="./vendor/exifr.full.umd.js"></script>
+  <script src="./samples/sample-data.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

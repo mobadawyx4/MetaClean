@@ -30,6 +30,26 @@ The latest desktop redesign uses graphite surfaces, a warm amber accent, grouped
 
 *MetaClean Desktop — dark theme dashboard populated with real session data.*
 
+## MetaClean Web Demo
+
+A free, **100% client-side** browser demo is available at
+**[https://mobadawyx4.github.io/MetaClean/](https://mobadawyx4.github.io/MetaClean/)**.
+It runs entirely in the browser with no uploads, analytics, or external runtime
+requests; sources live in [`web-demo/`](web-demo/).
+
+The Web Demo is intentionally lighter than the desktop product:
+
+- JPEG, PNG and WebP only — no TIFF/BMP, no batch, no Share Check, no reports.
+- Shallower parser than the desktop ExifTool engine.
+- Simplified additive privacy heuristic, not the desktop ruleset.
+- Cleaning re-encodes the image through the browser canvas (pixels and
+  compression change; ICC profiles and animation may be lost) instead of
+  surgical metadata editing, and stripped metadata cannot be recovered.
+- No anonymity guarantee; the original file is never modified.
+
+Use the desktop GUI/CLI below when you need the full engine, batch processing,
+Share Check, reports, or metadata-preserving surgery.
+
 ## Table of Contents
 
 1. [Introduction](#1-introduction)

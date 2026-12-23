@@ -32,6 +32,21 @@ versioning.
     (synthetic 4000×3000 master, `PROTOCOL.md`, empty `RESULTS.md`,
     `compare.py`) and tests covering profile honesty, assessment variants,
     safe-copy paths, CLI output/exit codes and GUI behavior.
+- **MetaClean Web Demo** (`web-demo/` and `.github/workflows/pages.yml`):
+  - Free, static, 100% client-side browser demo published to GitHub Pages at
+    `https://mobadawyx4.github.io/MetaClean/` with no uploads, analytics, or
+    external runtime requests and a restrictive Content-Security-Policy.
+  - Supports JPEG/PNG/WebP single files up to 25 MB, shows metadata grouped by
+    category with sensitive values masked (`[MASKED]`) by default behind an
+    explicit "Show values" toggle, and displays a clearly labelled simplified
+    risk heuristic with disclaimer.
+  - "Download cleaned copy" re-encodes via canvas, re-parses the output with
+    the same web parser, and reports verified clean, residual tags, or could
+    not verify before/with any download; the original is never modified.
+  - Bundled synthetic sample with fictional metadata, vendored exifr 7.1.3
+    (MIT, notice in `web-demo/NOTICE.md`), Node `node:test` unit tests, and a
+    GitHub Pages workflow triggered by `web-demo/**` changes or manual
+    dispatch.
 
 ### Changed
 
